@@ -198,8 +198,3 @@ npm run build
 - **Local-first persistence** — conversations live in the browser (localStorage) plus fal conversation IDs; media blobs persist in IndexedDB. fal CDN URLs may expire, so downloads are recommended for keepsakes.
 - **Security** — `FAL_KEY` is server-only; all fal calls happen in route handlers. Model IDs are restricted to the registry, params are whitelisted per model, media URLs must be public `https://`, uploads are MIME-allowlisted and capped at 4 MB, and errors are normalized so credentials and raw internals are never returned.
 
-## Deployment (Vercel)
-
-1. Push to a reviewer-accessible repo, import into Vercel.
-2. Add `FAL_KEY` in project env vars.
-3. Node 22.22+; agent routes allow `maxDuration = 300`.
