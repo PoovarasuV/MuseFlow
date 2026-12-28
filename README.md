@@ -12,21 +12,25 @@ Creative AI tools often force users to translate an idea into model names, promp
 
 ![MuseFlow Dashboard](screenshots/dashboard.png)
 
+The welcome view with prompt recipes, mode selection and the compact composer.
 
 ### Prompting & Creative Generation
 
 ![Prompting & Creative Generation](screenshots/prompt.png)
 
+Describing a creative brief in the composer and choosing generation settings.
 
 ### AI Response & Generated Results
 
 ![AI Response & Generated Results](screenshots/response.png)
 
+Streamed agent activity and generated media rendered as cards in the conversation.
 
 ### Media Library
 
 ![Media Library](screenshots/media.png)
 
+Generated assets with preview, download, reuse-as-reference and delete actions.
 
 ## Key features
 

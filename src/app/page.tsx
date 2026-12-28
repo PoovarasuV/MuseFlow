@@ -742,7 +742,7 @@ export default function Home() {
                   {!(g.media ?? []).length && <div className="library-empty-thumb"><Film size={18}/><span>{g.status}</span></div>}
                 </div>
                 <div className="library-meta">
-                  <strong>{modelName(g.modelId)}</strong>
+                  <strong>Generation</strong>
                   <small>{g.prompt?.slice(0, 60) || "Untitled"}{g.prompt?.length > 60 ? "…" : ""}</small>
                   <span className={`gen-status status-${g.status}`}>{g.status}</span>
                 </div>
