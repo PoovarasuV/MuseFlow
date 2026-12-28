@@ -4,6 +4,7 @@ import { parseGenerateBody, validateParams, validateMedia, ValidationError } fro
 import { buildFalInput } from "@/lib/fal/generation";
 import { submitToQueue } from "@/lib/fal/queue";
 import { normalizeFalError } from "@/lib/fal/errors";
+import { logFalError } from "@/lib/fal/logging";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -14,9 +15,11 @@ export const maxDuration = 60;
  * No retries, no model fallback, no paid substitution — ever.
  */
 export async function POST(req: NextRequest) {
+  let logContext = "unknown";
   try {
     const body = parseGenerateBody(await req.json().catch(() => null));
     const model = getModel(body.modelId);
+    logContext = model?.id ?? body.modelId;
     if (!model) return Response.json({ error: { code: "UNKNOWN_MODEL", message: "Unknown model. Choose a model from the registry." } }, { status: 400 });
     if (model.status !== "available") return Response.json({ error: { code: "MODEL_UNAVAILABLE", message: `${model.name} is not currently available.` } }, { status: 400 });
 
@@ -36,6 +39,7 @@ export async function POST(req: NextRequest) {
     if (error instanceof ValidationError) {
       return Response.json({ error: { code: "INVALID_INPUT", message: error.message } }, { status: error.status });
     }
+    logFalError(`generate:${logContext}`, error);
     const n = normalizeFalError(error);
     return Response.json({ error: n }, { status: n.httpStatus && n.httpStatus < 500 ? n.httpStatus : 500 });
   }

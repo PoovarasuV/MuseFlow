@@ -7,6 +7,7 @@ import { MODELS, getModel, listModels } from "../src/lib/fal/models.ts";
 import { parseGenerateBody, validateParams, validateMedia, assertPublicUrl, ValidationError } from "../src/lib/fal/validation.ts";
 import { normalizeOutput, buildFalInput } from "../src/lib/fal/generation.ts";
 import { normalizeFalError } from "../src/lib/fal/errors.ts";
+import { sanitizeForLog, logFalError } from "../src/lib/fal/logging.ts";
 
 let pass = 0, fail = 0;
 function ok(name, cond) { if (cond) { pass++; } else { fail++; console.error("FAIL:", name); } }
@@ -90,6 +91,31 @@ const e3 = normalizeFalError({ status: 422, message: "validation failed" });
 ok("422 detected", e3.code === "INVALID_INPUT");
 const e4 = normalizeFalError(new Error("socket hangup"));
 ok("unknown safe", typeof e4.message === "string" && e4.message.length > 0);
+
+// ── Sanitized logging (mocked — no fal calls) ──
+const dirty = 'fal request failed: key=fal_abc123XYZ789 token=Bearer sekrit_999 https://fal.media/files/x.png?signature=abc123&token=tok_456 prompt="my secret prompt"';
+const clean = sanitizeForLog(dirty);
+ok("fal key redacted", !clean.includes("fal_abc123XYZ789"));
+ok("bearer redacted", !clean.includes("sekrit_999"));
+ok("signature param redacted", !clean.includes("signature=abc123") && !clean.includes("tok_456"));
+ok("url query stripped", !clean.includes("signature"));
+ok("jwt redacted", !sanitizeForLog("auth eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5cE failed").includes("SflKxw"));
+ok("long input capped", sanitizeForLog("x".repeat(2000)).length <= 501);
+// Verify logFalError emits only status/code/sanitized message — no raw body, no prompt.
+{
+  const lines = [];
+  const orig = console.error;
+  console.error = (...a) => lines.push(a.join(" "));
+  try {
+    logFalError("generate:test", { status: 403, body: { detail: "User is locked. key=fal_secretkey123 https://x.com/f.png?sig=zzz", prompt: "user prompt here", images: ["data:..."] }, message: "fallback msg" });
+  } finally { console.error = orig; }
+  const out = lines.join("\n");
+  ok("log has status", out.includes("status=403"));
+  ok("log redacts fal key", !out.includes("fal_secretkey123"));
+  ok("log strips url query", !out.includes("sig=zzz"));
+  ok("log excludes raw body fields", !out.includes("user prompt here") && !out.includes("data:"));
+  ok("logFalError never throws", true);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
