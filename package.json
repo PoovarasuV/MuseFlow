@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types scripts/test-fal-lib.mjs"
+    "test": "node --experimental-strip-types scripts/test-fal-lib.mjs && node --experimental-strip-types scripts/test-clod-lib.mjs"
   },
   "dependencies": {
     "@fal-ai/client": "1.11.0-alpha.4",

@@ -24,7 +24,7 @@ type Conversation = { id: string; title: string; updatedAt: number; messages: Me
 
 type ModelParamInfo = { key: string; label: string; type: string; required?: boolean; default?: unknown; options?: string[]; min?: number; max?: number; maxLength?: number; description?: string };
 type ModelInfo = {
-  id: string; name: string; provider: string; kind: "image" | "video"; capability: string;
+  id: string; name: string; provider: string; vendor?: "fal" | "clod"; kind: "image" | "video"; capability: string;
   endpoint: string; description: string; params: ModelParamInfo[]; maxMedia: number;
   mediaFields: string[]; allowance: { kind: string; label: string; apiVerified: boolean };
   priceNote: string; status: string;
@@ -105,7 +105,7 @@ export default function Home() {
   const [falCreateContext, setFalCreateContext] = useState<{ modelId: string; prompt: string } | null>(() => {
     try { return JSON.parse(sessionStorage.getItem("museflow.falcreate.v1") ?? "null"); } catch { return null; }
   });
-  const [provider, setProvider] = useState<"fal" | "pollinations">("fal");
+  const [provider, setProvider] = useState<"fal" | "pollinations" | "clod">("fal");
   const importRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -154,7 +154,9 @@ export default function Home() {
 
   const active = conversations.find(c => c.id === activeId) ?? null;
   const messages = active?.messages ?? [];
-  const activeModels = provider === "fal" ? models : FREE_MODELS;
+  const falModels = models.filter(m => m.vendor !== "clod");
+  const clodModels = models.filter(m => m.vendor === "clod");
+  const activeModels = provider === "fal" ? falModels : provider === "clod" ? clodModels : FREE_MODELS;
   const selectedModel = activeModels.find(m => m.id === selectedModelId) ?? null;
   const filtered = useMemo(() => conversations.filter(c => c.title.toLowerCase().includes(search.toLowerCase())), [conversations, search]);
 
@@ -238,10 +240,10 @@ export default function Home() {
     return assistantMessage.id;
   };
 
-  const switchProvider = (p: "fal" | "pollinations") => {
+  const switchProvider = (p: "fal" | "pollinations" | "clod") => {
     if (p === provider) return;
     setProvider(p);
-    const pool = p === "fal" ? models : FREE_MODELS;
+    const pool = p === "fal" ? falModels : p === "clod" ? clodModels : FREE_MODELS;
     setSelectedModelId(pool[0]?.id ?? "");
     setGenParams({});
   };
@@ -307,11 +309,81 @@ export default function Home() {
     }
   };
 
+  // CLōD path — async video jobs via /api/clod/videos. Image input accepts a
+  // public https URL directly, or a locally held blob converted to a data URI.
+  const clodImageInput = async (media: StudioMedia): Promise<string | undefined> => {
+    const url = media.url;
+    if (/^https:\/\//i.test(url)) return url;
+    try {
+      const blob = await (await fetch(url)).blob();
+      if (!blob.type.startsWith("image/")) return undefined;
+      if (blob.size > 6 * 1024 * 1024) { setToast("Reference image is too large for CLōD (max ~6 MB)."); return undefined; }
+      return await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+    } catch { return undefined; }
+  };
+
+  const sendClodGeneration = async (text: string) => {
+    const model = selectedModel;
+    if (!model || busy) return;
+    if (!text) { setToast("Enter a prompt for CLōD video generation."); return; }
+    const allMedia = [...studioMedia, ...attachments];
+    const nonImage = allMedia.find(m => m.kind && m.kind !== "image");
+    if (nonImage) { setToast("CLōD image-to-video accepts images only — remove video references."); return; }
+    if (allMedia.length > model.maxMedia) { setToast(`${model.name} accepts at most ${model.maxMedia} reference image.`); return; }
+
+    const run = async () => {
+      let conv = active;
+      if (!conv) {
+        const id = uid(); conv = { id, title: titleFrom(text || "CLōD video"), updatedAt: Date.now(), messages: [] };
+        setActiveId(id);
+      }
+      const convId = conv.id;
+      const gen: GenerationState = { modelId: model.id, modelName: model.name, endpoint: model.endpoint, provider: "clod", providerName: "CLōD", status: "submitting", prompt: text, createdAt: Date.now() };
+      const assistantId = appendStudioMessages(conv, convId, text, allMedia.map(m => ({ url: m.url, mimeType: m.mimeType, kind: m.kind, name: m.name })), gen);
+      setPrompt(""); setAttachments([]); setStudioMedia([]); setBusy(true); setActivePending(null);
+      try {
+        let image: string | undefined;
+        const ref = allMedia[0];
+        if (ref) {
+          image = await clodImageInput(ref);
+          if (!image) throw new Error("Could not prepare the reference image for CLōD.");
+        }
+        const res = await fetch("/api/clod/videos", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model.id, prompt: text, params: genParams, image, clientId: assistantId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error?.message || data?.error || "CLōD request failed");
+        const next: GenerationState = { ...gen, requestId: data.requestId, status: "queued" };
+        patchMessage(convId, assistantId, { generation: next, content: "Queued on CLōD — rendering your video…" });
+        upsertLibraryRecord(next);
+      } catch (e: any) {
+        const failed: GenerationState = { ...gen, status: "failed", error: { code: "SUBMIT_FAILED", message: e.message || "Submit failed" } };
+        patchMessage(convId, assistantId, { status: "error", content: "The CLōD request failed.", error: e.message, generation: failed });
+        upsertLibraryRecord(failed);
+        setBusy(false); setToast(e.message || "CLōD request failed");
+      }
+    };
+
+    if (!model.allowance.apiVerified) {
+      setCostAck(false);
+      setCostGate({ model, run });
+      return;
+    }
+    await run();
+  };
+
   const sendStudio = async (override?: string) => {
     const text = (override ?? prompt).trim();
     const model = selectedModel;
     if (!model) { setToast("Choose a model first."); return; }
     if (provider === "pollinations") { await sendFreeGeneration(text); return; }
+    if (provider === "clod") { await sendClodGeneration(text); return; }
     if (busy) return;
     const media: StudioMedia[] = [...studioMedia, ...attachments.map(a => ({ url: a.url, mimeType: a.mimeType, kind: a.kind, name: a.name }))];
     const needsMedia = model.capability !== "text-to-image" && model.capability !== "text-to-video";
@@ -360,11 +432,28 @@ export default function Home() {
     const t = setTimeout(async () => {
       for (const m of inflight) {
         const g = m.generation!;
+        const isClod = g.provider === "clod";
         try {
-          const res = await fetch(`/api/generation/${g.requestId}?model=${g.modelId}`);
+          const res = await fetch(isClod ? `/api/clod/videos/${g.requestId}` : `/api/generation/${g.requestId}?model=${g.modelId}`);
           const data = await res.json();
           if (data.status === "COMPLETED") {
-            const next: GenerationState = { ...g, status: "completed", media: data.media ?? [] };
+            let media = data.media ?? [];
+            // CLōD: persist the video bytes into IndexedDB via our authenticated
+            // proxy — the signed download_url expires after ~24 h.
+            if (isClod) {
+              try {
+                const c = await fetch(`/api/clod/videos/${g.requestId}/content`);
+                if (c.ok) {
+                  const blob = await c.blob();
+                  const name = media[0]?.name ?? `clod-${g.requestId}.mp4`;
+                  const mime = blob.type || "video/mp4";
+                  const localKey = `clod-${uid()}`;
+                  await idbPut(localKey, blob, { name, mimeType: mime, source: "clod", size: blob.size });
+                  media = [{ url: URL.createObjectURL(blob), kind: "video", mimeType: mime, name, localKey, source: "clod", size: blob.size }];
+                }
+              } catch { /* keep the signed URL as fallback */ }
+            }
+            const next: GenerationState = { ...g, status: "completed", media };
             patchMessage(active.id, m.id, { status: "complete", content: `Done — ${next.media?.length ?? 0} file(s) generated.`, generation: next });
             upsertLibraryRecord(next);
           } else if (data.status === "FAILED" || data.status === "ERROR") {
@@ -385,7 +474,10 @@ export default function Home() {
   }, [active, messages]);
 
   const cancelGeneration = async (convId: string, messageId: string, gen: GenerationState) => {
-    if (gen.requestId) await fetch(`/api/generation/${gen.requestId}/cancel?model=${gen.modelId}`, { method: "POST" }).catch(() => {});
+    if (gen.requestId) {
+      const url = gen.provider === "clod" ? `/api/clod/videos/${gen.requestId}/cancel` : `/api/generation/${gen.requestId}/cancel?model=${gen.modelId}`;
+      await fetch(url, { method: "POST" }).catch(() => {});
+    }
     const next: GenerationState = { ...gen, status: "cancelled" };
     patchMessage(convId, messageId, { status: "error", content: "Generation cancelled.", generation: next });
     upsertLibraryRecord(next);
@@ -724,8 +816,8 @@ export default function Home() {
           <div className="cost-gate-row"><span>Endpoint</span><code>{costGate.model.endpoint}</code></div>
           <div className="cost-gate-row"><span>Allowance</span><strong className="allowance-warn">{costGate.model.allowance.label}</strong></div>
           <div className="cost-gate-row"><span>Pricing note</span><span>{costGate.model.priceNote}</span></div>
-          <p className="modal-note">A pricing estimate is not proof the request runs for free. If your fal.ai account has no usable credits or free eligibility, the API will reject the request — MuseFlow will not retry automatically or switch to a paid model.</p>
-          <label className="cost-ack"><input type="checkbox" checked={costAck} onChange={e => setCostAck(e.target.checked)}/><span>I understand this request may consume paid fal.ai credits.</span></label>
+          <p className="modal-note">A pricing estimate is not proof the request runs for free. If your {costGate.model.vendor === "clod" ? "CLōD" : "fal.ai"} account has no usable credits or free eligibility, the API will reject the request — MuseFlow will not retry automatically or switch to a paid model.</p>
+          <label className="cost-ack"><input type="checkbox" checked={costAck} onChange={e => setCostAck(e.target.checked)}/><span>I understand this request may consume paid {costGate.model.vendor === "clod" ? "CLōD" : "fal.ai"} credits.</span></label>
           <button className="modal-primary" disabled={!costAck} onClick={() => { const run = costGate.run; setCostGate(null); run(); }}>Submit generation <ArrowRight size={15}/></button>
         </div>
       </Modal>}</AnimatePresence>
@@ -780,7 +872,7 @@ function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachm
   const videoModels = models.filter((m: ModelInfo) => m.kind === "video");
   const visibleParams = (selectedModel?.params ?? []).filter((p: ModelParamInfo) => p.key !== "prompt");
   const setParam = (key: string, value: unknown) => setGenParams((prev: Record<string, unknown>) => ({ ...prev, [key]: value }));
-  const chipLabel = studio ? `${provider === "fal" ? "fal.ai" : "Free API"}${selectedModel ? ` · ${selectedModel.name}` : ""}` : "Agent";
+  const chipLabel = studio ? `${provider === "fal" ? "fal.ai" : provider === "clod" ? "CLōD" : "Free API"}${selectedModel ? ` · ${selectedModel.name}` : ""}` : "Agent";
 
   useEffect(() => {
     if (!plusOpen && !settingsOpen) return;
@@ -803,12 +895,13 @@ function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachm
             <div className="provider-toggle">
               <button type="button" className={provider === "fal" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("fal")}>fal.ai</button>
               <button type="button" className={provider === "pollinations" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("pollinations")}>Free API</button>
+              <button type="button" className={provider === "clod" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("clod")}>CLōD</button>
             </div>
             <div className="model-select model-select-wide"><select value={selectedModelId} onChange={e => { setSelectedModelId(e.target.value); setGenParams({}); }} aria-label="Model">
               <optgroup label="Image models">{imageModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
               <optgroup label="Video models">{videoModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
             </select><ChevronDown size={13}/></div>
-            {selectedModel && <div className="model-meta"><span>{selectedModel.endpoint}</span><span className={`allowance-tag ${selectedModel.allowance.apiVerified ? "verified" : "unverified"}`}>{selectedModel.allowance.apiVerified ? "Free verified" : "Free not verified"}</span></div>}
+            {selectedModel && <div className="model-meta"><span>{selectedModel.endpoint}</span><span className={`allowance-tag ${selectedModel.allowance.apiVerified ? "verified" : "unverified"}`}>{selectedModel.allowance.apiVerified ? "Free verified" : selectedModel.vendor === "clod" ? "3 free/day" : "Free not verified"}</span></div>}
             {visibleParams.length > 0 && <div className="param-row">
               {visibleParams.map((p: ModelParamInfo) => p.type === "enum" ? (
                 <label key={p.key} className="param-control"><span>{p.label}</span><select value={String(genParams[p.key] ?? p.default ?? "")} onChange={e => setParam(p.key, e.target.value)}>{(p.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}</select></label>

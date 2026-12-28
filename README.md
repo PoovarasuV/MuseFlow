@@ -1,6 +1,6 @@
 # MuseFlow — AI Creative Studio
 
-MuseFlow is a conversational AI creative workspace for image and video generation. Users describe a creative outcome in natural language and iterate in a single conversation, powered by the official **fal Agent SDK** and a curated registry of fal.ai generation models — plus a keyless free image provider (Pollinations) for zero-setup text-to-image.
+MuseFlow is a conversational AI creative workspace for image and video generation. Users describe a creative outcome in natural language and iterate in a single conversation, powered by the official **fal Agent SDK** and a curated registry of fal.ai generation models — plus a keyless free image provider (Pollinations) for zero-setup text-to-image, and **CLōD** for dedicated video generation.
 
 ## Problem statement
 
@@ -27,38 +27,35 @@ Creative AI tools often force users to translate an idea into model names, promp
 
 ## Key features
 
-- **Conversational creative agent** — natural-language prompts, follow-ups, clarifying questions and approvals in one fal conversation.
-- **Studio mode** — a direct model pipeline: pick a verified fal endpoint, set parameters, queue a generation, and watch it complete in the thread.
-- **Free image generation** — Pollinations Classic (`image.pollinations.ai`): no API key, no account. Signature-validated image bytes are returned to the browser; rate-limited (~1 image / 45 s per IP, 768×768 max).
-- **16 verified fal models** — text-to-image, image editing, text-to-video, image-to-video and reference-to-video via fal queue APIs.
-- **Central model registry** (`src/lib/fal/models.ts`) — every endpoint and parameter verified against official fal docs; unknown params are rejected, never forwarded.
-- **Async queue pipeline** — `queue.submit → status → result → cancel`; the browser polls every 4s and never blocks on long video jobs.
-- **Live generation cards** — queued/in-progress/completed/failed states, queue position, cancel button, media grid with video player, download, lightbox and "use as reference".
-- **Reference uploads** — images and video uploaded to fal storage (4 MB limit, MIME allowlist) or public https URLs; SSRF-guarded server-side.
-- **Media library** — every generation recorded locally with preview, download, reuse-as-reference and delete. fal CDN URLs may expire; download to keep.
-- **Cost protection** — confirmation gate showing endpoint, allowance status and pricing note before every unverified-free submission.
-- **Conversation history** — local browser history + fal conversation sync/reopen (Agent mode).
-- **Server-side credentials** — `FAL_KEY` never reaches the browser.
-- **fal Create handoff** — when the API account is restricted, Studio mode can open the official fal model page in a new tab (prompt copied to clipboard), and the user downloads the result and imports it back: PNG/JPG/WEBP/GIF/MP4/MOV/WEBM, persisted in IndexedDB, shown as a completed media card, added to the media library with preview/download/reuse/delete. No API call is made for this path.
+- **Conversational creative agent** — powered by the official fal Agent SDK: natural-language prompts, follow-ups, clarifying questions and approvals in one conversation.
+- **Studio mode** — direct image and video generation: pick a model, set parameters, queue a generation, and watch it complete in the thread.
+- **fal.ai integration** — 16 verified generation models across text-to-image, image editing, text-to-video, image-to-video and reference-to-video.
+- **Pollinations AI** — free, keyless image generation (text-to-image only; an image provider, not a conversational agent).
+- **CLōD integration** — dedicated video generation supporting text-to-video and image-to-video across 12 curated models.
+- **Media library** — generated assets with video/image previews, downloads and reuse-as-reference.
+- **Asynchronous generation tracking** — queued/in-progress/completed/failed states with status updates and cancellation.
+- **Secure server-side credentials** — provider API keys never reach the browser; a cost confirmation gate precedes every paid submission.
 
 ## How MuseFlow works
 
-Two generation engines share one chat, plus a free provider for keyless images:
+MuseFlow offers three generation paths that share one chat:
 
-- **Agent mode** — the official fal Agent SDK (`@fal-ai/client` alpha) plans, asks questions, generates conversationally, and resumes the same conversation for follow-ups. Requires a fal API key created with the **AGENT** permission preset.
-- **Studio mode** — a direct fal queue pipeline: pick a verified endpoint, set parameters, queue a generation, and poll for results. Works with standard model API permissions.
-- **Free API** — Pollinations Classic for text-to-image only. It is an image-generation provider, **not** a conversational agent: it accepts a prompt and returns one image. No key required; subject to upstream rate limits and occasional 502/503 responses.
+- **Agent mode** — a conversational creative workflow powered by the official fal Agent SDK. It plans, asks questions and generates iteratively within a single fal conversation. Requires a fal API key created with the **AGENT** permission preset.
+- **Studio mode** — direct generation through fal.ai (16 verified models) and Pollinations AI (free image generation). Pollinations is an image-generation provider only — it accepts a prompt and returns one image; it is not a conversational agent.
+- **CLōD** — a dedicated video-generation provider supporting text-to-video and image-to-video, with asynchronous job tracking.
 
 The provider is always explicit — every generated card shows its provider and model, and the app never silently switches providers or upgrades to paid generation.
 
 ## Technology stack
 
 - Next.js 15 App Router + React 19 + TypeScript
-- `@fal-ai/client@1.11.0-alpha.4` — Agent SDK **and** queue/storage APIs
+- `@fal-ai/client@1.11.0-alpha.4` — fal Agent SDK, queue and storage APIs
+- CLōD REST API (`api.clod.io/v1`) — video generation jobs
+- Pollinations Classic API — keyless image generation
 - Bespoke responsive CSS design system (dark theme)
 - Framer Motion, Lucide React
 - localStorage for conversation + generation history (browser-local, not cloud)
-- IndexedDB for imported media blobs
+- IndexedDB for media blobs and imported/generated assets
 
 ## Architecture overview
 
@@ -69,54 +66,32 @@ MuseFlow/
 │   │
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── models/
-│   │   │   │   └── route.ts
-│   │   │   ├── generate/
-│   │   │   │   └── route.ts
-│   │   │   ├── generation/
-│   │   │   │   └── [requestId]/
-│   │   │   │       └── route.ts
-│   │   │   ├── upload/
-│   │   │   │   └── route.ts
-│   │   │   ├── free-generate/
-│   │   │   │   └── route.ts
-│   │   │   └── agent/
-│   │   │       ├── run/
-│   │   │       ├── answer/
-│   │   │       ├── cancel/
-│   │   │       ├── conversations/
-│   │   │       └── history/
-│   │   │
-│   │   ├── components/
+│   │   │   ├── models/route.ts              # model catalog (fal + CLōD)
+│   │   │   ├── generate/route.ts            # fal queue submit
+│   │   │   ├── generation/[requestId]/      # fal status poll + cancel
+│   │   │   ├── upload/route.ts              # reference media → fal storage
+│   │   │   ├── free-generate/route.ts       # Pollinations text-to-image
+│   │   │   ├── clod/videos/route.ts         # CLōD video submit
+│   │   │   ├── clod/videos/[id]/route.ts    # CLōD status poll
+│   │   │   ├── clod/videos/[id]/cancel/     # CLōD cancel
+│   │   │   ├── clod/videos/[id]/content/    # CLōD video retrieval
+│   │   │   ├── clod/videos/estimate/        # CLōD cost estimate
+│   │   │   └── agent/                       # Agent SDK run/answer/cancel/history
 │   │   ├── layout.tsx
-│   │   └── page.tsx
-│   │
-│   ├── components/
-│   │   └── UI components
-│   │
+│   │   └── page.tsx                         # chat UI, Studio mode, media library
 │   └── lib/
-│       ├── fal/
-│       │   ├── client.ts
-│       │   ├── models.ts
-│       │   ├── validation.ts
-│       │   ├── queue.ts
-│       │   ├── generation.ts
-│       │   └── errors.ts
-│       │
+│       ├── fal/                             # fal client, models, queue, validation
 │       ├── providers/
-│       │   ├── types.ts
-│       │   └── pollinations.ts
-│       │
-│       └── fal.ts
+│       │   ├── types.ts                     # shared provider types
+│       │   ├── pollinations.ts              # Pollinations adapter
+│       │   └── clod.ts                      # CLōD adapter + video model catalog
+│       ├── fal.ts
+│       └── media-db.ts                      # IndexedDB media persistence
 │
+├── scripts/                                 # mocked unit tests (no credits used)
 ├── screenshots/
-│
 ├── public/
-│
-├── tests/
-│
 ├── .env.example
-├── .gitignore
 ├── package.json
 ├── tsconfig.json
 ├── next.config.ts
@@ -125,7 +100,7 @@ MuseFlow/
 
 ## Installation and setup
 
-**Prerequisites:** Node.js **≥ 22.22**, npm, and a fal API key (required for Agent mode and fal.ai Studio models; not needed for the Free API).
+**Prerequisites:** Node.js **≥ 22.22**, npm, and API keys for the providers you want to use (fal key required for Agent mode and fal.ai Studio models; `CLOD_API_KEY` for CLōD video; neither needed for the Free API).
 
 ```bash
 git clone YOUR_REPOSITORY_URL
@@ -135,11 +110,12 @@ cp .env.example .env.local
 npm run dev                  # http://localhost:3000
 ```
 
-Then open `.env.local` and set `FAL_KEY` to your fal API key. **Never commit `.env.local`** — it is gitignored, and `FAL_KEY` must never be prefixed with `NEXT_PUBLIC_` or exposed to the browser.
+Then open `.env.local` and set your keys. **Never commit `.env.local`** — it is gitignored.
 
-- **Agent mode** requires a key created with the **AGENT** permission preset (`fal.ai/dashboard/keys`).
+- **Agent mode** requires a fal key created with the **AGENT** permission preset (`fal.ai/dashboard/keys`).
 - **Studio mode (fal.ai)** works with standard model API permissions.
-- **Free API (Pollinations)** needs no key at all — it works even without `FAL_KEY`.
+- **CLōD** requires `CLOD_API_KEY` from `app.clod.io`.
+- **Free API (Pollinations)** needs no key at all — it works even without any credentials.
 
 Verification:
 
@@ -153,7 +129,10 @@ npm run build
 
 | Variable | Required | Description |
 |---|---|---|
-| `FAL_KEY` | For Agent/fal.ai modes | fal API key. Server-only. Never prefix with `NEXT_PUBLIC_`. |
+| `FAL_KEY` | For Agent/fal.ai modes | fal API key. Server-only. |
+| `CLOD_API_KEY` | For CLōD video | CLōD API key. Server-only. |
+
+Both are **server-side credentials**: they are read only in API route handlers, must never be exposed in frontend code, and must never be prefixed with `NEXT_PUBLIC_` or committed to GitHub.
 
 ## Important API routes
 
@@ -170,46 +149,33 @@ npm run build
 | `/api/agent/conversations` | GET/DELETE | List/delete fal conversations |
 | `/api/agent/history` | GET | Reopen fal conversation history |
 | `/api/free-generate` | POST | Pollinations text-to-image; returns validated base64 image |
-
-## Model registry (all endpoints verified against fal docs, Dec 2026)
-
-| Model | Endpoint | Capability |
-|---|---|---|
-| Nano Banana 3 | `google/nano-banana-3` | text-to-image (1K–8K) |
-| Nano Banana 3 Edit | `google/nano-banana-3/edit` | image edit (≤14 refs) |
-| FLUX.3 Klein | `blackforestlabs/flux-3/klein/text-to-image` | text-to-image |
-| FLUX.3 Klein Edit | `blackforestlabs/flux-3/klein/edit-image` | image edit (≤10 refs) |
-| Krea 3 | `krea/v3/text-to-image` | text-to-image |
-| Krea 3 Edit | `krea/v3/edit` | image edit (≤8 refs) |
-| Z Image Turbo | `fal-ai/z-image/turbo` | text-to-image |
-| FLUX.2 Klein 9B | `fal-ai/flux-2/klein/9b` + `/edit` | text-to-image / edit |
-| HappyWan | `alibaba/happy-wan/text-to-video` + `/image-to-video` | video (≤1080p, 2–45s) |
-| HappyWan Prime | `alibaba/happy-wan/prime/*` | video (≤4K, HDR option) |
-| MiniMax H3 | `minimax/h3/text-to-video`, `/image-to-video`, `/reference-to-video` | video (2K, native audio) |
-
-> Naming note: "MiniMax H3 Max" / "H3 Max Turbo" map to fal's **MiniMax H3** endpoints (`minimax/h3/*`). "Krea 3" is `krea/v3/*`.
+| `/api/clod/videos` | POST | Submit CLōD video generation |
+| `/api/clod/videos/[id]` | GET | Check CLōD generation status |
+| `/api/clod/videos/[id]/cancel` | POST | Cancel a queued CLōD generation |
+| `/api/clod/videos/[id]/content` | GET | Retrieve the generated video |
+| `/api/clod/videos/estimate` | GET | Retrieve CLōD cost estimates |
 
 ## Free allowance & cost protection
 
-- The fal dashboard shows promotional free allowances, but **the API does not expose remaining quota**, and dashboard listings do not prove API eligibility. Every model is therefore marked `apiVerified: false` and labeled *"Free allowance availability not verified"* in the UI.
-- Before any Studio submission, a confirmation modal shows the **endpoint**, **allowance status** and **pricing note**, and requires an explicit acknowledgement.
+- The fal dashboard shows promotional free allowances, but **the API does not expose remaining quota**, and dashboard listings do not prove API eligibility. Paid or unverified submissions are gated behind a confirmation modal showing the endpoint, allowance status and pricing note.
+- CLōD advertises a free daily video allowance, but **this has not been verified for our account** — generation requires sufficient account balance or an applicable provider allowance.
 - No automatic retries, no model switching after failure, no paid fallback — by design.
-- Published list prices are shown as notes only; they are not free-eligibility proof.
 
 ## Version 1 — implemented features
 
 1. **Conversational creative agent** (fal Agent SDK) — natural-language prompts, follow-ups, clarifying questions and approvals in one fal conversation.
-2. **Studio mode with 16 verified models** — text-to-image, image editing, text-to-video, image-to-video and reference-to-video via fal queue APIs.
-3. **Central model registry** — every endpoint and parameter verified against official fal docs; unknown params are rejected, never forwarded.
-4. **Async queue pipeline** — `queue.submit → status → result → cancel`; the browser polls every 4s and never blocks on long video jobs.
-5. **Live generation cards** — queued/in-progress/completed/failed states, queue position, cancel button, media grid with video player, download, lightbox and "use as reference".
-6. **Reference uploads** — images and video uploaded to fal storage (4 MB limit, MIME allowlist) or public https URLs; SSRF-guarded server-side.
-7. **Media library** — every generation recorded locally with preview, download, reuse-as-reference and delete. fal CDN URLs may expire; download to keep.
-8. **Cost protection** — confirmation gate showing endpoint, allowance status and pricing note before every unverified-free submission.
-9. **Conversation history** — local browser history + fal conversation sync/reopen (Agent mode).
-10. **Server-side credentials** — `FAL_KEY` never reaches the browser.
-11. **fal Create handoff** — open the official fal model page with the prompt copied, then import the downloaded result back into the media library. No API call is made for this path.
-12. **Free image generation** — Pollinations Classic adapter (`src/lib/providers/`) with provider switching in Studio mode, explicit provider/model attribution on every card, and byte-level image validation (JPEG/PNG/WebP/GIF signatures) so error responses are never saved as images.
+2. **Studio mode with 16 verified fal models** — text-to-image, image editing, text-to-video, image-to-video and reference-to-video via fal queue APIs.
+3. **CLōD video generation** — 12 curated video models with text-to-video and image-to-video, asynchronous job tracking, video preview and download, media library persistence, cost estimation and normalized error handling.
+4. **Pollinations free image generation** — keyless text-to-image with byte-level image validation.
+5. **Central model registries** — fal endpoints/parameters verified against official docs; CLōD models verified against the official catalog; unknown params are rejected, never forwarded.
+6. **Async generation pipeline** — submit → status → result → cancel for both fal and CLōD; the browser polls and never blocks on long video jobs.
+7. **Live generation cards** — queued/in-progress/completed/failed states, queue position, cancel button, media grid with video player, download, lightbox and "use as reference".
+8. **Reference uploads** — images and video uploaded to fal storage or supplied as public https URLs / data URIs; SSRF-guarded server-side.
+9. **Media library** — every generation recorded locally with preview, download, reuse-as-reference and delete. Provider CDN URLs may expire; CLōD videos are persisted to IndexedDB via an authenticated retrieval route.
+10. **Cost protection** — confirmation gate before every unverified-free submission; CLōD cost estimates available before generating.
+11. **Conversation history** — local browser history + fal conversation sync/reopen (Agent mode).
+12. **Server-side credentials** — `FAL_KEY` and `CLOD_API_KEY` never reach the browser.
+13. **fal Create handoff** — open the official fal model page with the prompt copied, then import the downloaded result back into the media library. No API call is made for this path.
 
 ## Version 2 — planned / deferred features
 
@@ -222,13 +188,13 @@ npm run build
 7. **Usage/billing dashboard** — real allowance tracking if fal exposes it.
 8. **Agent ↔ Studio handoff** — let Agent mode invoke Studio models as tools.
 
-## Limitations and technical notes
+## Limitations & Technical Notes
 
-- **Agent mode** requires a fal API key with the **AGENT** permission preset; end-to-end agent generation should be verified with such a key.
-- **fal.ai account standing** — fal may lock accounts without credits; Studio mode surfaces lock/balance errors clearly and never retries or falls back to paid generation.
-- **Pollinations limitations** — keyless and rate-limited (~1 image / 45 s per IP), fixed 768×768 output, occasional upstream 502/503 responses, and no queue/cancel semantics. It is an image provider only, not an agent.
-- **No silent provider switching** — the selected provider/model is shown on every generation card; failures are reported, never retried against a different paid service.
-- **Local-first persistence** — conversations live in the browser (localStorage) plus fal conversation IDs; media blobs persist in IndexedDB. fal CDN URLs may expire, so downloads are recommended for keepsakes.
-- **Security** — `FAL_KEY` is server-only; all fal calls happen in route handlers. Model IDs are restricted to the registry, params are whitelisted per model, media URLs must be public `https://`, uploads are MIME-allowlisted and capped at 4 MB, and errors are normalized so credentials and raw internals are never returned.
+- **fal.ai:** Account balance or restrictions may affect generation availability.
+- **CLōD:** Integration and automated tests are complete; live video generation requires sufficient account balance and is not yet verified.
+- **Pollinations:** Free, keyless image generation with rate limits and a fixed 768×768 output.
+- **Provider control:** No automatic provider switching, retries or paid fallback.
+- **Storage:** Conversations and media are stored locally using localStorage and IndexedDB. External media URLs may expire.
+- **Security:** API keys remain server-side, with validated inputs, restricted model parameters and protected error handling.
 
 
