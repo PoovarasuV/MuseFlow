@@ -5,10 +5,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Aperture, ArrowRight, ArrowUp, BadgeCheck, Check, CheckCircle2, ChevronDown,
   ChevronRight, CircleHelp, Copy, Download, ExternalLink, Film, Globe2,
-  Image as ImageIcon, Layers3, LoaderCircle, Menu, MessageSquare, MoreHorizontal,
+  Image as ImageIcon, Import, Layers3, LoaderCircle, Menu, MessageSquare, MoreHorizontal,
   Paperclip, Plus, RefreshCw, Search, Settings2, Sparkles, Square, Trash2,
   Upload, Video, WandSparkles, X, Zap
 } from "lucide-react";
+import { idbPut, idbGet, idbDelete } from "@/lib/media-db";
 
 type Attachment = { url: string; name: string; mimeType: string; kind: string; size?: number };
 type MediaFile = { url: string; mime_type?: string; role?: string; name?: string };
@@ -28,9 +29,10 @@ type ModelInfo = {
   mediaFields: string[]; allowance: { kind: string; label: string; apiVerified: boolean };
   priceNote: string; status: string;
 };
+type GenerationMedia = { url: string; kind: string; mimeType?: string; name?: string; localKey?: string; source?: string; size?: number };
 type GenerationState = {
   requestId?: string; modelId: string; endpoint: string; status: "submitting" | "queued" | "in_progress" | "completed" | "failed" | "cancelled";
-  queuePosition?: number | null; media?: { url: string; kind: string; mimeType?: string; name?: string }[];
+  queuePosition?: number | null; media?: GenerationMedia[];
   error?: { code: string; message: string } | string; prompt: string; createdAt: number;
 };
 type StudioMedia = { url: string; mimeType?: string; kind?: string; name?: string };
@@ -83,6 +85,8 @@ export default function Home() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [costGate, setCostGate] = useState<{ model: ModelInfo; run: () => void } | null>(null);
   const [costAck, setCostAck] = useState(false);
+  const [falCreateContext, setFalCreateContext] = useState<{ modelId: string; prompt: string } | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -303,6 +307,91 @@ export default function Home() {
     setToast("Added as a reference for your next generation");
   };
 
+  // ── fal Create handoff (browser workflow — no API call) ──
+  const openFalCreate = async () => {
+    const model = selectedModel;
+    if (!model) { setToast("Choose a model first."); return; }
+    const text = prompt.trim();
+    setFalCreateContext({ modelId: model.id, prompt: text });
+    try { if (text) await navigator.clipboard.writeText(text); } catch { /* clipboard unavailable */ }
+    window.open(`https://fal.ai/models/${model.endpoint}`, "_blank", "noopener,noreferrer");
+    setToast("Opened fal Create — generate there, download the result, then import it below. MuseFlow's API was not called.");
+  };
+
+  const IMPORT_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm";
+  const IMPORT_MAX_IMAGE = 25 * 1024 * 1024;
+  const IMPORT_MAX_VIDEO = 100 * 1024 * 1024;
+
+  const importMediaFiles = async (files: FileList | File[]) => {
+    const ctx = falCreateContext ?? { modelId: selectedModelId, prompt: "" };
+    const model = models.find(m => m.id === ctx.modelId) ?? selectedModel;
+    let imported = 0, skipped = 0;
+    for (const file of Array.from(files)) {
+      const isImage = file.type.startsWith("image/");
+      const isVideo = file.type.startsWith("video/");
+      const extOk = /\.(png|jpe?g|webp|gif|mp4|mov|webm)$/i.test(file.name);
+      if (!isImage && !isVideo) { skipped++; continue; }
+      if (!extOk) { skipped++; continue; }
+      const max = isVideo ? IMPORT_MAX_VIDEO : IMPORT_MAX_IMAGE;
+      if (file.size > max) { setToast(`${file.name} is too large (max ${Math.round(max / 1048576)} MB).`); skipped++; continue; }
+      // Dedup: same name+size already in library.
+      const dup = library.some(g => (g.media ?? []).some(m => m.name === file.name && m.size === file.size));
+      if (dup) { skipped++; continue; }
+      try {
+        const localKey = `import-${uid()}`;
+        await idbPut(localKey, file, { name: file.name, mimeType: file.type, size: file.size });
+        const kind = isVideo ? "video" : "image";
+        const gen: GenerationState = {
+          modelId: ctx.modelId || model?.id || "imported",
+          endpoint: model?.endpoint ?? "fal-create-import",
+          status: "completed",
+          prompt: ctx.prompt || `Imported from fal Create: ${file.name}`,
+          createdAt: Date.now(),
+          media: [{ url: URL.createObjectURL(file), kind, mimeType: file.type, name: file.name, localKey, source: "fal-create", size: file.size }],
+        };
+        upsertLibraryRecord(gen);
+        // Append a completed media card to the active conversation.
+        let conv = active;
+        if (!conv) {
+          const id = uid(); conv = { id, title: titleFrom(gen.prompt), updatedAt: Date.now(), messages: [] };
+          setActiveId(id);
+        }
+        const convId = conv.id;
+        const userMessage: Message = { id: uid(), role: "user", content: gen.prompt, createdAt: Date.now() };
+        const assistantMessage: Message = { id: uid(), role: "assistant", content: `Imported from fal Create — ${file.name}`, createdAt: Date.now(), status: "complete", generation: gen };
+        updateConversation(convId, c => ({ ...c, title: c.messages.length ? c.title : titleFrom(gen.prompt), updatedAt: Date.now(), messages: [...c.messages, userMessage, assistantMessage] }));
+        imported++;
+      } catch {
+        skipped++;
+        setToast(`Could not import ${file.name}.`);
+      }
+    }
+    if (imported) setToast(`Imported ${imported} file${imported > 1 ? "s" : ""} into your library`);
+    if (skipped) setToast(`${skipped} file${skipped > 1 ? "s" : ""} skipped (unsupported, duplicate, or too large)`);
+  };
+
+  // Resolve IndexedDB blobs to object URLs when the library opens.
+  useEffect(() => {
+    if (!libraryOpen) return;
+    let cancelled = false;
+    (async () => {
+      for (const g of library) {
+        for (const m of g.media ?? []) {
+          if (!m.localKey || !m.url.startsWith("blob:")) continue;
+          try {
+            const rec = await idbGet(m.localKey);
+            if (rec && !cancelled) {
+              const url = URL.createObjectURL(rec.blob);
+              setLibrary(prev => prev.map(x => x === g ? { ...x, media: x.media?.map(mm => mm === m ? { ...mm, url } : mm) } : x));
+            }
+          } catch { /* blob missing — leave as-is */ }
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libraryOpen]);
+
   const sendPrompt = async (override?: string) => {
     if (engine === "studio") { await sendStudio(override); return; }
     const text = (override ?? prompt).trim(); if ((!text && !attachments.length && !referenceUrl.trim()) || busy) return;
@@ -480,7 +569,7 @@ export default function Home() {
                 <motion.p className="welcome-subtitle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .2 }}>Your creative partner for images, videos and everything in between.<br className="desktop-break"/> Just describe what you imagine. We'll bring it to life.</motion.p>
                 <motion.div className="composer-outer" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .28 }}>
                   <Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef}
-                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} />
+                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} onFalCreate={openFalCreate} onImport={() => importRef.current?.click()} />
                 </motion.div>
                 <motion.div className="prompt-suggestions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .38 }}>
                   <span className="suggestion-label">START WITH A SPARK</span>
@@ -498,7 +587,7 @@ export default function Home() {
                 <div ref={bottomRef}/>
               </div>
               <div className="thread-composer"><Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef}
-                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} />{busy && <button className="stop-run" onClick={cancelRun}><Square size={12} fill="currentColor"/> Stop generation</button>}</div>
+                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} onFalCreate={openFalCreate} onImport={() => importRef.current?.click()} />{busy && <button className="stop-run" onClick={cancelRun}><Square size={12} fill="currentColor"/> Stop generation</button>}</div>
             </div>
           )}
         </div>
@@ -506,6 +595,7 @@ export default function Home() {
       </section>
 
       <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" multiple hidden onChange={e => { if (e.target.files) addFiles(e.target.files); e.currentTarget.value = ""; }}/>
+      <input ref={importRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" multiple hidden onChange={e => { if (e.target.files) importMediaFiles(e.target.files); e.currentTarget.value = ""; }}/>
       {dragging && <div className="drop-overlay"><div><Upload size={32}/><strong>Drop your references here</strong><span>Images and videos up to 25 MB</span></div></div>}
       <AnimatePresence>{toast && <motion.div className="toast" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }}><CheckCircle2 size={16}/>{toast}</motion.div>}</AnimatePresence>
       <AnimatePresence>{lightbox && <motion.div className="lightbox" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setLightbox(null)}><button className="lightbox-close"><X size={22}/></button>{isVideo(lightbox) ? <video src={lightbox.url} controls autoPlay onClick={e => e.stopPropagation()}/> : <img src={lightbox.url} alt="Generated creative" onClick={e => e.stopPropagation()}/>}</motion.div>}</AnimatePresence>
@@ -522,7 +612,8 @@ export default function Home() {
           <button className="modal-primary" disabled={!costAck} onClick={() => { const run = costGate.run; setCostGate(null); run(); }}>Submit generation <ArrowRight size={15}/></button>
         </div>
       </Modal>}</AnimatePresence>
-      <AnimatePresence>{libraryOpen && <Modal title="Media library" subtitle="Everything you've generated in Studio mode, stored locally in this browser." onClose={() => setLibraryOpen(false)}>
+      <AnimatePresence>{libraryOpen && <Modal title="Media library" subtitle="Everything you've generated or imported, stored locally in this browser." onClose={() => setLibraryOpen(false)}>
+        <div className="library-toolbar"><button className="fal-create-button secondary" onClick={() => importRef.current?.click()}><Import size={13}/> Import from fal Create</button><span className="fal-create-hint">PNG, JPG, WEBP, GIF, MP4, MOV, WEBM</span></div>
         {library.length === 0 ? <p className="modal-note">No generations yet. Switch to Studio mode and create something.</p> : (
           <div className="library-grid">
             {library.map(g => (
@@ -546,7 +637,7 @@ export default function Home() {
                       <button title="Use as reference" onClick={() => useAsReference(m)}><WandSparkles size={13}/></button>
                     </span>
                   ))}
-                  <button title="Remove from library" onClick={() => setLibrary(prev => prev.filter(x => x !== g))}><Trash2 size={13}/></button>
+                  <button title="Remove from library" onClick={() => { g.media?.forEach(m => m.localKey && idbDelete(m.localKey).catch(() => {})); setLibrary(prev => prev.filter(x => x !== g)); }}><Trash2 size={13}/></button>
                 </div>
               </div>
             ))}
@@ -563,7 +654,7 @@ function ArrowUpRightIcon() { return <ArrowUpRight size={15}/>; }
 function ArrowUpRight(props: any) { return <ArrowRight {...props} className="arrow-up-right"/>; }
 function ShieldIcon() { return <BadgeCheck size={13}/>; }
 
-function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachment, onSend, onAttach, onUrl, urlOpen, referenceUrl, setReferenceUrl, busy, textareaRef, engine, setEngine, models, selectedModelId, setSelectedModelId, selectedModel, genParams, setGenParams, studioMedia, removeStudioMedia }: any) {
+function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachment, onSend, onAttach, onUrl, urlOpen, referenceUrl, setReferenceUrl, busy, textareaRef, engine, setEngine, models, selectedModelId, setSelectedModelId, selectedModel, genParams, setGenParams, studioMedia, removeStudioMedia, onFalCreate, onImport }: any) {
   const studio = engine === "studio";
   const ready = (prompt.trim() || attachments.length || studioMedia.length || referenceUrl.trim()) && !busy && (!studio || !!selectedModel);
   const imageModels = models.filter((m: ModelInfo) => m.kind === "image");
@@ -594,6 +685,11 @@ function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachm
           ) : null)}
         </div>}
         {studioMedia.length > 0 && <div className="attachment-tray">{studioMedia.map((m: StudioMedia, i: number) => <div className="attachment-chip" key={m.url}><ImageIcon size={14}/><span>{m.name ?? "reference"}</span><button onClick={() => removeStudioMedia(i)}><X size={13}/></button></div>)}</div>}
+        <div className="fal-create-row">
+          <button type="button" className="fal-create-button" onClick={onFalCreate} disabled={!selectedModel} title="Opens fal.ai in a new tab — generation happens on fal's website, not through MuseFlow's API"><ExternalLink size={13}/> Generate using fal Create</button>
+          <button type="button" className="fal-create-button secondary" onClick={onImport} title="Import a file you downloaded from fal Create"><Import size={13}/> Import result</button>
+          <span className="fal-create-hint">fal Create runs on fal.ai — download the result, then import it here.</span>
+        </div>
       </div>
     )}
     {attachments.length > 0 && <div className="attachment-tray">{attachments.map((a: Attachment, i: number) => <div className="attachment-chip" key={a.url}>{a.kind === "image" ? <ImageIcon size={14}/> : <Video size={14}/>}<span>{a.name}</span><button onClick={() => removeAttachment(i)}><X size={13}/></button></div>)}</div>}

@@ -19,6 +19,7 @@ A conversational AI creative workspace powered by **fal.ai**. Two engines share 
 8. **Cost protection** — confirmation gate showing endpoint, allowance status and pricing note before every unverified-free submission.
 9. **Conversation history** — local browser history + fal conversation sync/reopen (Agent mode).
 10. **Server-side credentials** — `FAL_KEY` never reaches the browser.
+11. **fal Create handoff** — when the API account is restricted, Studio mode can open the official fal model page in a new tab (prompt copied to clipboard), and the user downloads the result and imports it back: PNG/JPG/WEBP/GIF/MP4/MOV/WEBM, persisted in IndexedDB, shown as a completed media card, added to the media library with preview/download/reuse/delete. No API call is made for this path.
 
 ## Version 2 — next priorities
 

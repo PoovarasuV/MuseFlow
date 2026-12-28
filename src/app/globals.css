@@ -170,3 +170,12 @@ h1 { font-size: clamp(46px, 5.7vw, 72px); }
 .library-action-row{display:flex;gap:2px}
 .library-actions button{display:grid;place-items:center;height:26px;width:26px;border-radius:7px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
 .library-actions button:hover{color:var(--text);border-color:var(--accent,rgba(255,255,255,.3))}
+
+/* ── fal Create handoff + import ── */
+.fal-create-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.fal-create-button{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel-2,rgba(255,255,255,.05));color:var(--text);font-size:11px;font-weight:600;cursor:pointer;transition:all .18s}
+.fal-create-button:hover:not(:disabled){border-color:var(--accent,rgba(255,255,255,.3));background:var(--accent-soft,rgba(255,255,255,.08))}
+.fal-create-button:disabled{opacity:.45;cursor:not-allowed}
+.fal-create-button.secondary{background:transparent;color:var(--muted)}
+.fal-create-hint{font-size:10px;color:var(--muted);flex:1;min-width:180px}
+.library-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
