@@ -179,3 +179,9 @@ h1 { font-size: clamp(46px, 5.7vw, 72px); }
 .fal-create-button.secondary{background:transparent;color:var(--muted)}
 .fal-create-hint{font-size:10px;color:var(--muted);flex:1;min-width:180px}
 .library-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+
+/* ── fal Create waiting indicator ── */
+.fal-waiting{display:inline-flex;align-items:center;gap:6px;font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:var(--panel-2,rgba(255,255,255,.04))}
+.fal-waiting .pulse-dot{width:6px;height:6px}
+.fal-waiting button{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border:none;background:transparent;color:var(--muted);cursor:pointer;border-radius:50%}
+.fal-waiting button:hover{color:var(--text);background:rgba(255,255,255,.08)}
