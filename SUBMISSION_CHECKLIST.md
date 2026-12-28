@@ -7,6 +7,7 @@
 - [ ] Verify a follow-up uses the same conversation and artifact reference.
 - [ ] Verify agent questions/approvals can be answered and the response resumes.
 - [ ] Verify image/video upload and public URL reference.
+- [ ] Verify Free API (Pollinations) image generation and provider attribution.
 - [ ] Verify history reopen, fal sync and delete.
 - [ ] Verify production environment variable configuration if deployed.
 - [ ] Push the repository and confirm the reviewer can access it.

@@ -26,13 +26,19 @@ Show the welcome screen, prompt recipes and image/video mode selector.
 3. If time permits, attach a small reference image/video or paste a public reference URL.
 4. Show the video player when the task completes.
 
-## 3:10–4:00 — Agent questions and conversation history
+## 3:10–3:50 — Studio mode and free API (optional)
+
+1. Open the composer settings (sliders icon) and switch to **Studio** mode.
+2. Show the provider toggle: **fal.ai** vs **Free API** (Pollinations — no key needed).
+3. Pick a model, show the cost-confirmation gate for fal.ai, or generate with Free API to show keyless image generation with provider/model attribution on the card.
+
+## 3:50–4:20 — Agent questions and conversation history
 
 1. Use a prompt that is likely to require a creative choice, such as a brand campaign with unspecified style or aspect ratio.
 2. If fal returns pending questions, answer the returned options and resume the response.
 3. Show the history list, reopen a conversation and demonstrate fal history sync.
 
-## 4:00–4:40 — Engineering and product decisions
+## 4:20–4:40 — Engineering and product decisions
 
 Briefly show the README architecture and Version 1 / Version 2 lists. Explain server-side API key protection, fal storage uploads, streamed snapshots, approval handling and why authentication/database/team features were deferred.
 

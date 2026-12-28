@@ -23,6 +23,9 @@ Creative AI tools often make users translate an idea into model names, prompt sy
 - Browser-local conversation snapshots plus fal conversation sync, history retrieval and deletion.
 - Prompt recipe shortcuts, responsive layout, drag-and-drop, error states and cancellation.
 - Server-side API key handling.
+- **Studio mode:** a direct fal queue pipeline with a central registry of 16 verified models (text-to-image, image edit, text-to-video, image-to-video, reference-to-video), per-model parameter validation, async submit/poll/cancel, live generation cards and a local media library.
+- **Free image API:** a keyless Pollinations Classic adapter with provider switching, explicit provider/model attribution, and byte-level image validation so error responses are never stored as media.
+- **Cost protection:** a confirmation gate shows endpoint, allowance status and pricing notes before every Studio submission; no automatic retries, model switching or paid fallback.
 
 ## Version 2 — intentionally deferred
 
