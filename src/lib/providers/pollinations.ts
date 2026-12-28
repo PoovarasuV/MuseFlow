@@ -15,6 +15,24 @@ import { ProviderError, type FreeGenImage, type FreeGenParams } from "./types.ts
 const BASE = "https://image.pollinations.ai/prompt";
 const MODEL = "sana";
 const TIMEOUT_MS = 90_000;
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+const MIN_IMAGE_BYTES = 64;
+
+/** Detect real image format from magic bytes — never trust Content-Type alone. */
+export function detectImageMime(buf: Uint8Array): string | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return "image/png";
+  if (buf.length >= 12 && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return "image/webp";
+  if (buf.length >= 6 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
+  return null;
+}
+
+function bytesToBase64(buf: Uint8Array): string {
+  let bin = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < buf.length; i += CHUNK) bin += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+  return btoa(bin);
+}
 
 export const POLLINATIONS_INFO = {
   id: "pollinations-sana" as const,
@@ -86,10 +104,24 @@ export async function generatePollinationsImage(params: FreeGenParams): Promise<
     throw new ProviderError("UPSTREAM", `Pollinations returned HTTP ${res.status}.`);
   }
 
-  const mimeType = res.headers.get("content-type") ?? "";
-  if (!mimeType.startsWith("image/")) {
+  const declaredMime = res.headers.get("content-type") ?? "";
+  if (!declaredMime.startsWith("image/")) {
     throw new ProviderError("UPSTREAM", "Pollinations did not return an image.");
   }
 
-  return { url, mimeType };
+  // Read and validate the actual bytes — a single upstream request, so the
+  // client never re-fetches a rate-limited/error response as if it were media.
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length < MIN_IMAGE_BYTES) {
+    throw new ProviderError("UPSTREAM", "Pollinations returned an empty or truncated response.");
+  }
+  if (buf.length > MAX_IMAGE_BYTES) {
+    throw new ProviderError("UPSTREAM", "Pollinations returned an unexpectedly large response.");
+  }
+  const detectedMime = detectImageMime(buf);
+  if (!detectedMime) {
+    throw new ProviderError("UPSTREAM", "Pollinations response was not a valid image (bad signature).");
+  }
+
+  return { url, mimeType: detectedMime, base64: bytesToBase64(buf), size: buf.length };
 }

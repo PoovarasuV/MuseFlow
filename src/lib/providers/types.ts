@@ -17,6 +17,9 @@ export interface FreeGenImage {
   mimeType: string;
   width?: number;
   height?: number;
+  /** Base64-encoded, signature-validated image bytes. Preferred over re-fetching `url`. */
+  base64?: string;
+  size?: number;
 }
 
 export interface FreeGenSuccess {
