@@ -24,6 +24,14 @@ Creative AI tools often force users to translate an idea into model names, promp
 
 ![Media Library](screenshots/media.png)
 
+### Creative Generation
+
+![Prompting & Creative Generation](screenshots/prompt1.png)
+
+### AI Response
+
+![AI Response & Generated Results](screenshots/response1.png)
+
 
 ## Key features
 

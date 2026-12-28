@@ -93,6 +93,7 @@ export const MODELS: ModelDefinition[] = [
       { key: "resolution", label: "Resolution", type: "enum", default: "1K", options: ["1K", "2K", "4K", "8K"] },
       { key: "num_images", label: "Images", type: "integer", default: 1, min: 1, max: 4 },
       { key: "output_format", label: "Format", type: "enum", default: "png", options: OUTPUT_FORMATS },
+      { key: "thinking_level", label: "Thinking", type: "enum", default: "minimal", options: ["minimal", "medium", "high"] },
       { key: "seed", label: "Seed", type: "integer", min: 0, max: 2147483647 },
     ],
     mediaFields: [],
