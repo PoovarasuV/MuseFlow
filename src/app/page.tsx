@@ -17,11 +17,26 @@ type PendingInput = any;
 type Message = {
   id: string; role: "user" | "assistant"; content: string; createdAt: number;
   status?: "working" | "complete" | "error"; artifacts?: Artifact[]; pendingInputs?: PendingInput[];
-  responseId?: string; attachments?: Attachment[]; error?: string;
+  responseId?: string; attachments?: Attachment[]; error?: string; generation?: GenerationState;
 };
 type Conversation = { id: string; title: string; updatedAt: number; messages: Message[]; falId?: string };
 
+type ModelParamInfo = { key: string; label: string; type: string; required?: boolean; default?: unknown; options?: string[]; min?: number; max?: number; maxLength?: number; description?: string };
+type ModelInfo = {
+  id: string; name: string; provider: string; kind: "image" | "video"; capability: string;
+  endpoint: string; description: string; params: ModelParamInfo[]; maxMedia: number;
+  mediaFields: string[]; allowance: { kind: string; label: string; apiVerified: boolean };
+  priceNote: string; status: string;
+};
+type GenerationState = {
+  requestId?: string; modelId: string; endpoint: string; status: "submitting" | "queued" | "in_progress" | "completed" | "failed" | "cancelled";
+  queuePosition?: number | null; media?: { url: string; kind: string; mimeType?: string; name?: string }[];
+  error?: { code: string; message: string } | string; prompt: string; createdAt: number;
+};
+type StudioMedia = { url: string; mimeType?: string; kind?: string; name?: string };
+
 const STORAGE_KEY = "museflow.conversations.v2";
+const GENERATIONS_KEY = "museflow.generations.v1";
 const PROMPTS = [
   { icon: ImageIcon, label: "Create an image", prompt: "Create a premium editorial product photograph of a sculptural glass perfume bottle on a warm travertine surface, soft directional sunlight, subtle shadows, luxury art direction.", mode: "image" },
   { icon: Film, label: "Make a video", prompt: "Create a cinematic 6-second brand film for a contemporary design studio. Slow camera movement, beautiful natural light, atmospheric details, premium commercial direction.", mode: "video" },
@@ -59,6 +74,15 @@ export default function Home() {
   const [lightbox, setLightbox] = useState<MediaFile | null>(null);
   const [dragging, setDragging] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [engine, setEngine] = useState<"agent" | "studio">("agent");
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState("");
+  const [genParams, setGenParams] = useState<Record<string, unknown>>({});
+  const [studioMedia, setStudioMedia] = useState<StudioMedia[]>([]);
+  const [library, setLibrary] = useState<GenerationState[]>([]);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [costGate, setCostGate] = useState<{ model: ModelInfo; run: () => void } | null>(null);
+  const [costAck, setCostAck] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -80,11 +104,33 @@ export default function Home() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
   }, [conversations, isHydrated]);
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(GENERATIONS_KEY);
+      if (raw) setLibrary(JSON.parse(raw));
+    } catch { /* ignore */ }
+    fetch("/api/models").then(r => r.json()).then(d => {
+      const list: ModelInfo[] = d.models ?? [];
+      setModels(list);
+      if (list.length && !selectedModelId) {
+        const preferred = list.find(m => m.id === "flux-3-klein") ?? list[0];
+        setSelectedModelId(preferred.id);
+      }
+    }).catch(() => setToast("Could not load the model catalog"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    localStorage.setItem(GENERATIONS_KEY, JSON.stringify(library.slice(0, 200)));
+  }, [library, isHydrated]);
+
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [activeId, conversations, busy]);
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(""), 3200); return () => clearTimeout(t); } }, [toast]);
 
   const active = conversations.find(c => c.id === activeId) ?? null;
   const messages = active?.messages ?? [];
+  const selectedModel = models.find(m => m.id === selectedModelId) ?? null;
   const filtered = useMemo(() => conversations.filter(c => c.title.toLowerCase().includes(search.toLowerCase())), [conversations, search]);
 
   const updateConversation = useCallback((id: string, updater: (c: Conversation) => Conversation) => {
@@ -146,7 +192,119 @@ export default function Home() {
     if (pendingInputs.length && response.id) setActivePending({ messageId: assistantId, responseId: response.id, inputs: pendingInputs });
   };
 
+  const modelName = (id: string) => models.find(m => m.id === id)?.name ?? id;
+
+  const upsertLibraryRecord = (gen: GenerationState) => {
+    setLibrary(prev => {
+      const idx = prev.findIndex(g => (gen.requestId && g.requestId === gen.requestId) || (!gen.requestId && g.prompt === gen.prompt && g.createdAt === gen.createdAt));
+      const next = idx >= 0 ? prev.map((g, i) => (i === idx ? { ...g, ...gen } : g)) : [gen, ...prev];
+      return next.slice(0, 200);
+    });
+  };
+
+  const appendStudioMessages = (conv: Conversation | null, convId: string, text: string, media: StudioMedia[], gen: GenerationState) => {
+    const userMessage: Message = { id: uid(), role: "user", content: text || "Create from my reference", createdAt: Date.now(), attachments: media.map(m => ({ url: m.url, name: m.name ?? "reference", mimeType: m.mimeType ?? "", kind: m.kind ?? "image", size: 0 })) };
+    const assistantMessage: Message = { id: uid(), role: "assistant", content: `Queued on ${modelName(gen.modelId)}…`, createdAt: Date.now(), status: "working", generation: gen };
+    if (active) {
+      updateConversation(convId, c => ({ ...c, title: c.messages.length ? c.title : titleFrom(text || "Studio generation"), updatedAt: Date.now(), messages: [...c.messages, userMessage, assistantMessage] }));
+    } else {
+      setConversations(prev => [{ ...(conv ?? { id: convId, title: titleFrom(text || "Studio generation"), updatedAt: Date.now(), messages: [] }), messages: [userMessage, assistantMessage] }, ...prev]);
+    }
+    return assistantMessage.id;
+  };
+
+  const sendStudio = async (override?: string) => {
+    const text = (override ?? prompt).trim();
+    const model = selectedModel;
+    if (!model) { setToast("Choose a model first."); return; }
+    if (busy) return;
+    const media: StudioMedia[] = [...studioMedia, ...attachments.map(a => ({ url: a.url, mimeType: a.mimeType, kind: a.kind, name: a.name }))];
+    const needsMedia = model.capability !== "text-to-image" && model.capability !== "text-to-video";
+    if (!text && !media.length) return;
+    if (needsMedia && !media.length) { setToast(`${model.name} needs at least one reference image.`); return; }
+    if (media.length > model.maxMedia) { setToast(`${model.name} accepts at most ${model.maxMedia} reference file(s).`); return; }
+
+    const run = async () => {
+      let conv = active;
+      if (!conv) {
+        const id = uid(); conv = { id, title: titleFrom(text || "Studio generation"), updatedAt: Date.now(), messages: [] };
+        setActiveId(id);
+      }
+      const convId = conv.id;
+      const gen: GenerationState = { modelId: model.id, endpoint: model.endpoint, status: "submitting", prompt: text, createdAt: Date.now() };
+      const assistantId = appendStudioMessages(conv, convId, text, media, gen);
+      setPrompt(""); setAttachments([]); setStudioMedia([]); setBusy(true); setActivePending(null);
+      try {
+        const res = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ modelId: model.id, prompt: text || "Create from the attached reference", params: genParams, media, clientId: assistantId }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error?.message || data?.error || "Generation request failed");
+        const next: GenerationState = { ...gen, requestId: data.requestId, status: "queued" };
+        patchMessage(convId, assistantId, { generation: next, content: `Queued on ${model.name} — waiting for fal.ai…` });
+        upsertLibraryRecord(next);
+      } catch (e: any) {
+        const failed: GenerationState = { ...gen, status: "failed", error: { code: "SUBMIT_FAILED", message: e.message || "Submit failed" } };
+        patchMessage(convId, assistantId, { status: "error", content: "The generation request failed.", error: e.message, generation: failed });
+        upsertLibraryRecord(failed);
+        setBusy(false); setToast(e.message || "Generation request failed");
+      }
+    };
+
+    if (!model.allowance.apiVerified) {
+      setCostAck(false);
+      setCostGate({ model, run });
+      return;
+    }
+    await run();
+  };
+
+  // Poll in-flight studio generations in the active conversation.
+  useEffect(() => {
+    if (!active) return;
+    const inflight = messages.filter(m => m.generation && ["submitting", "queued", "in_progress"].includes(m.generation.status) && m.generation.requestId);
+    if (!inflight.length) return;
+    const t = setTimeout(async () => {
+      for (const m of inflight) {
+        const g = m.generation!;
+        try {
+          const res = await fetch(`/api/generation/${g.requestId}?model=${g.modelId}`);
+          const data = await res.json();
+          if (data.status === "COMPLETED") {
+            const next: GenerationState = { ...g, status: "completed", media: data.media ?? [] };
+            patchMessage(active.id, m.id, { status: "complete", content: `Done — ${next.media?.length ?? 0} file(s) from ${modelName(g.modelId)}.`, generation: next });
+            upsertLibraryRecord(next);
+          } else if (data.status === "FAILED" || data.status === "ERROR") {
+            const next: GenerationState = { ...g, status: "failed", error: data.error ?? { code: "FAILED", message: "Generation failed." } };
+            patchMessage(active.id, m.id, { status: "error", content: "Generation failed.", error: typeof next.error === "string" ? next.error : next.error?.message, generation: next });
+            upsertLibraryRecord(next);
+          } else {
+            const next: GenerationState = { ...g, status: data.status === "IN_QUEUE" ? "queued" : "in_progress", queuePosition: data.queuePosition ?? null };
+            patchMessage(active.id, m.id, { generation: next });
+            upsertLibraryRecord(next);
+          }
+        } catch { /* transient poll failure — retry on next tick */ }
+      }
+      setBusy(false);
+    }, 4000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, messages]);
+
+  const cancelGeneration = async (convId: string, messageId: string, gen: GenerationState) => {
+    if (gen.requestId) await fetch(`/api/generation/${gen.requestId}/cancel?model=${gen.modelId}`, { method: "POST" }).catch(() => {});
+    const next: GenerationState = { ...gen, status: "cancelled" };
+    patchMessage(convId, messageId, { status: "error", content: "Generation cancelled.", generation: next });
+    upsertLibraryRecord(next);
+    setBusy(false);
+  };
+
+  const useAsReference = (media: { url: string; kind?: string; mimeType?: string; name?: string }) => {
+    if (studioMedia.length + attachments.length >= 10) { setToast("Reference limit reached for this model."); return; }
+    setStudioMedia(prev => [...prev, { url: media.url, kind: media.kind, mimeType: media.mimeType, name: media.name }]);
+    setToast("Added as a reference for your next generation");
+  };
+
   const sendPrompt = async (override?: string) => {
+    if (engine === "studio") { await sendStudio(override); return; }
     const text = (override ?? prompt).trim(); if ((!text && !attachments.length && !referenceUrl.trim()) || busy) return;
     let conv = active;
     if (!conv) {
@@ -283,6 +441,7 @@ export default function Home() {
       <div className="sidebar-tools">
         <button className="side-link" onClick={() => { setShowSearch(v => !v); setSearch(""); }}><Search size={16}/><span>Search history</span></button>
         <button className="side-link" onClick={() => setSkillsOpen(true)}><Sparkles size={16}/><span>Creative skills</span><span className="tiny-pill">4</span></button>
+        <button className="side-link" onClick={() => setLibraryOpen(true)}><Layers3 size={16}/><span>Media library</span><span className="tiny-pill">{library.filter(g => g.media?.length).length}</span></button>
         <button className="side-link" onClick={loadRemote}><Layers3 size={16}/><span>Sync fal history</span><span className={`sync-dot ${remoteStatus === "connected" ? "online" : ""}`}/></button>
       </div>
       <div className="history-heading"><span>YOUR WORKSPACE</span><button className="icon-button mini" onClick={() => setShowSearch(v => !v)}><MoreHorizontal size={17}/></button></div>
@@ -320,7 +479,8 @@ export default function Home() {
                 <motion.h1 initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .08, duration: .65 }}>Big ideas deserve<br/><span className="gradient-text">beautiful execution.</span></motion.h1>
                 <motion.p className="welcome-subtitle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .2 }}>Your creative partner for images, videos and everything in between.<br className="desktop-break"/> Just describe what you imagine. We'll bring it to life.</motion.p>
                 <motion.div className="composer-outer" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .28 }}>
-                  <Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef} />
+                  <Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef}
+                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} />
                 </motion.div>
                 <motion.div className="prompt-suggestions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .38 }}>
                   <span className="suggestion-label">START WITH A SPARK</span>
@@ -333,11 +493,12 @@ export default function Home() {
             <div className="conversation-view">
               <div className="conversation-heading"><div><div className="conversation-kicker"><span className="pulse-dot"/> CREATIVE SESSION</div><h2>{active.title}</h2></div><button className="share-button" onClick={() => copyText(window.location.href)}><Copy size={15}/> Copy app link</button></div>
               <div className="thread">
-                {messages.map(message => <MessageBubble key={message.id} message={message} onCopy={copyText} onDownload={downloadFile} onPreview={setLightbox} onRefine={(file, artifactId) => { setSelectedArtifactId(artifactId || null); setPrompt("Refine this result with the change I describe: "); textareaRef.current?.focus(); }} />)}
+                {messages.map(message => <MessageBubble key={message.id} message={message} convId={active.id} onCopy={copyText} onDownload={downloadFile} onPreview={setLightbox} onCancelGeneration={(gen) => cancelGeneration(active.id, message.id, gen)} onUseAsReference={useAsReference} onRefine={(file, artifactId) => { setSelectedArtifactId(artifactId || null); setPrompt("Refine this result with the change I describe: "); textareaRef.current?.focus(); }} />)}
                 {activePending && activePending.inputs.map((input: any, i: number) => <PendingCard key={input.id ?? i} input={input} answerText={answerText} setAnswerText={setAnswerText} selectedOptions={selectedOptions} setSelectedOptions={setSelectedOptions} onSubmit={approval => submitPendingAnswer(input, approval)} busy={busy}/>)}
                 <div ref={bottomRef}/>
               </div>
-              <div className="thread-composer"><Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef}/>{busy && <button className="stop-run" onClick={cancelRun}><Square size={12} fill="currentColor"/> Stop generation</button>}</div>
+              <div className="thread-composer"><Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef}
+                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} />{busy && <button className="stop-run" onClick={cancelRun}><Square size={12} fill="currentColor"/> Stop generation</button>}</div>
             </div>
           )}
         </div>
@@ -350,6 +511,49 @@ export default function Home() {
       <AnimatePresence>{lightbox && <motion.div className="lightbox" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setLightbox(null)}><button className="lightbox-close"><X size={22}/></button>{isVideo(lightbox) ? <video src={lightbox.url} controls autoPlay onClick={e => e.stopPropagation()}/> : <img src={lightbox.url} alt="Generated creative" onClick={e => e.stopPropagation()}/>}</motion.div>}</AnimatePresence>
       <AnimatePresence>{skillsOpen && <Modal title="Creative skills" subtitle="A few starting points for your next idea." onClose={() => setSkillsOpen(false)}><div className="skill-list">{PROMPTS.map((p, i) => <button key={p.label} className="skill-row" onClick={() => { setMode(p.mode); setPrompt(p.prompt); setSkillsOpen(false); textareaRef.current?.focus(); }}><span className={`suggestion-icon icon-${i}`}><p.icon size={18}/></span><span><strong>{p.label}</strong><small>{p.prompt.slice(0, 84)}…</small></span><ArrowRight size={16}/></button>)}</div><p className="modal-note">Skills are editable prompt recipes. The fal Agent decides how to execute each creative request.</p></Modal>}</AnimatePresence>
       <AnimatePresence>{settingsOpen && <Modal title="Workspace settings" subtitle="Your studio, your way." onClose={() => setSettingsOpen(false)}><div className="settings-list"><div><span><strong>Agent connection</strong><small>Server-side fal Agent SDK</small></span><span className="settings-connected"><span className="footer-status"/> Connected when FAL_KEY is configured</span></div><div><span><strong>Conversation storage</strong><small>Local browser history + fal conversation IDs</small></span><span className="settings-value">Enabled</span></div><div><span><strong>Reference uploads</strong><small>Images and video · up to 25 MB each</small></span><span className="settings-value">Enabled</span></div><div><span><strong>Privacy</strong><small>Your fal key is only used on the server.</small></span><span className="settings-value">Protected</span></div></div><button className="modal-primary" onClick={() => { setSettingsOpen(false); loadRemote(); }}>Sync conversations <RefreshCw size={15}/></button></Modal>}</AnimatePresence>
+      <AnimatePresence>{costGate && <Modal title="Confirm generation" subtitle="Review the model and billing status before submitting." onClose={() => setCostGate(null)}>
+        <div className="cost-gate">
+          <div className="cost-gate-row"><span>Model</span><strong>{costGate.model.name} <small>({costGate.model.provider})</small></strong></div>
+          <div className="cost-gate-row"><span>Endpoint</span><code>{costGate.model.endpoint}</code></div>
+          <div className="cost-gate-row"><span>Allowance</span><strong className="allowance-warn">{costGate.model.allowance.label}</strong></div>
+          <div className="cost-gate-row"><span>Pricing note</span><span>{costGate.model.priceNote}</span></div>
+          <p className="modal-note">A pricing estimate is not proof the request runs for free. If your fal.ai account has no usable credits or free eligibility, the API will reject the request — MuseFlow will not retry automatically or switch to a paid model.</p>
+          <label className="cost-ack"><input type="checkbox" checked={costAck} onChange={e => setCostAck(e.target.checked)}/><span>I understand this request may consume paid fal.ai credits.</span></label>
+          <button className="modal-primary" disabled={!costAck} onClick={() => { const run = costGate.run; setCostGate(null); run(); }}>Submit generation <ArrowRight size={15}/></button>
+        </div>
+      </Modal>}</AnimatePresence>
+      <AnimatePresence>{libraryOpen && <Modal title="Media library" subtitle="Everything you've generated in Studio mode, stored locally in this browser." onClose={() => setLibraryOpen(false)}>
+        {library.length === 0 ? <p className="modal-note">No generations yet. Switch to Studio mode and create something.</p> : (
+          <div className="library-grid">
+            {library.map(g => (
+              <div className="library-item" key={g.requestId ?? `${g.prompt}-${g.createdAt}`}>
+                <div className="library-media">
+                  {(g.media ?? []).slice(0, 1).map((m, i) => m.kind === "video"
+                    ? <video key={i} src={m.url} muted playsInline preload="metadata"/>
+                    : <img key={i} src={m.url} alt={g.prompt || "generation"}/>)}
+                  {!(g.media ?? []).length && <div className="library-empty-thumb"><Film size={18}/><span>{g.status}</span></div>}
+                </div>
+                <div className="library-meta">
+                  <strong>{modelName(g.modelId)}</strong>
+                  <small>{g.prompt?.slice(0, 60) || "Untitled"}{g.prompt?.length > 60 ? "…" : ""}</small>
+                  <span className={`gen-status status-${g.status}`}>{g.status}</span>
+                </div>
+                <div className="library-actions">
+                  {(g.media ?? []).map((m, i) => (
+                    <span key={i} className="library-action-row">
+                      <button title="Preview" onClick={() => setLightbox({ url: m.url, mime_type: m.mimeType, name: m.name })}><ExternalLink size={13}/></button>
+                      <button title="Download" onClick={() => downloadFile({ url: m.url, name: m.name })}><Download size={13}/></button>
+                      <button title="Use as reference" onClick={() => useAsReference(m)}><WandSparkles size={13}/></button>
+                    </span>
+                  ))}
+                  <button title="Remove from library" onClick={() => setLibrary(prev => prev.filter(x => x !== g))}><Trash2 size={13}/></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="modal-note">fal.ai output URLs are hosted by the provider and may expire. Download anything you want to keep — a permanent storage backend is planned for V2.</p>
+      </Modal>}</AnimatePresence>
     </main>
   );
 }
@@ -359,17 +563,47 @@ function ArrowUpRightIcon() { return <ArrowUpRight size={15}/>; }
 function ArrowUpRight(props: any) { return <ArrowRight {...props} className="arrow-up-right"/>; }
 function ShieldIcon() { return <BadgeCheck size={13}/>; }
 
-function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachment, onSend, onAttach, onUrl, urlOpen, referenceUrl, setReferenceUrl, busy, textareaRef }: any) {
-  const ready = (prompt.trim() || attachments.length || referenceUrl.trim()) && !busy;
+function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachment, onSend, onAttach, onUrl, urlOpen, referenceUrl, setReferenceUrl, busy, textareaRef, engine, setEngine, models, selectedModelId, setSelectedModelId, selectedModel, genParams, setGenParams, studioMedia, removeStudioMedia }: any) {
+  const studio = engine === "studio";
+  const ready = (prompt.trim() || attachments.length || studioMedia.length || referenceUrl.trim()) && !busy && (!studio || !!selectedModel);
+  const imageModels = models.filter((m: ModelInfo) => m.kind === "image");
+  const videoModels = models.filter((m: ModelInfo) => m.kind === "video");
+  const visibleParams = (selectedModel?.params ?? []).filter((p: ModelParamInfo) => p.key !== "prompt");
+  const setParam = (key: string, value: unknown) => setGenParams((prev: Record<string, unknown>) => ({ ...prev, [key]: value }));
   return <div className={`composer ${busy ? "composer-busy" : ""}`}>
+    <div className="engine-toggle">
+      <button className={!studio ? "engine-active" : ""} onClick={() => setEngine("agent")} type="button"><Sparkles size={13}/> Agent</button>
+      <button className={studio ? "engine-active" : ""} onClick={() => setEngine("studio")} type="button"><WandSparkles size={13}/> Studio</button>
+    </div>
+    {studio && (
+      <div className="studio-controls">
+        <div className="model-select model-select-wide"><select value={selectedModelId} onChange={e => { setSelectedModelId(e.target.value); setGenParams({}); }} aria-label="Model">
+          <optgroup label="Image models">{imageModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
+          <optgroup label="Video models">{videoModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
+        </select><ChevronDown size={13}/></div>
+        {selectedModel && <div className="model-meta"><span>{selectedModel.endpoint}</span><span className={`allowance-tag ${selectedModel.allowance.apiVerified ? "verified" : "unverified"}`}>{selectedModel.allowance.apiVerified ? "Free verified" : "Free not verified"}</span></div>}
+        {visibleParams.length > 0 && <div className="param-row">
+          {visibleParams.map((p: ModelParamInfo) => p.type === "enum" ? (
+            <label key={p.key} className="param-control"><span>{p.label}</span><select value={String(genParams[p.key] ?? p.default ?? "")} onChange={e => setParam(p.key, e.target.value)}>{(p.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}</select></label>
+          ) : p.type === "boolean" ? (
+            <label key={p.key} className="param-control param-check"><input type="checkbox" checked={Boolean(genParams[p.key] ?? p.default ?? false)} onChange={e => setParam(p.key, e.target.checked)}/><span>{p.label}</span></label>
+          ) : p.type === "integer" || p.type === "number" ? (
+            <label key={p.key} className="param-control"><span>{p.label}</span><input type="number" min={p.min} max={p.max} value={genParams[p.key] !== undefined ? String(genParams[p.key]) : ""} placeholder={String(p.default ?? "")} onChange={e => setParam(p.key, e.target.value === "" ? undefined : Number(e.target.value))}/></label>
+          ) : p.type === "string" && !p.required ? (
+            <label key={p.key} className="param-control"><span>{p.label}</span><input type="text" value={String(genParams[p.key] ?? "")} placeholder={p.label} onChange={e => setParam(p.key, e.target.value)}/></label>
+          ) : null)}
+        </div>}
+        {studioMedia.length > 0 && <div className="attachment-tray">{studioMedia.map((m: StudioMedia, i: number) => <div className="attachment-chip" key={m.url}><ImageIcon size={14}/><span>{m.name ?? "reference"}</span><button onClick={() => removeStudioMedia(i)}><X size={13}/></button></div>)}</div>}
+      </div>
+    )}
     {attachments.length > 0 && <div className="attachment-tray">{attachments.map((a: Attachment, i: number) => <div className="attachment-chip" key={a.url}>{a.kind === "image" ? <ImageIcon size={14}/> : <Video size={14}/>}<span>{a.name}</span><button onClick={() => removeAttachment(i)}><X size={13}/></button></div>)}</div>}
     {urlOpen && <div className="url-entry"><Globe2 size={16}/><input value={referenceUrl} onChange={e => setReferenceUrl(e.target.value)} placeholder="Paste a public image, video or reference URL…"/><button onClick={onUrl}><X size={14}/></button></div>}
-    <textarea ref={textareaRef} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (ready) onSend(); } }} placeholder="Describe what you want to create…" rows={3} disabled={busy}/>
-    <div className="composer-bottom"><div className="composer-tools"><button className="tool-button" onClick={onAttach} title="Attach reference"><Paperclip size={17}/><span>Attach</span></button><button className={`tool-button ${urlOpen ? "tool-active" : ""}`} onClick={onUrl} title="Add reference URL"><Globe2 size={16}/><span>Link</span></button><span className="tool-divider"/><div className="mode-select"><WandSparkles size={15}/><select value={mode} onChange={e => setMode(e.target.value)} aria-label="Creative output mode"><option value="auto">Auto mode</option><option value="image">Image</option><option value="video">Video</option></select><ChevronDown size={13}/></div></div><div className="composer-send"><span className="enter-hint">↵ to send</span><button className="send-button" onClick={onSend} disabled={!ready} aria-label="Send prompt">{busy ? <LoaderCircle className="spin" size={18}/> : <ArrowUp size={19}/>}</button></div></div>
+    <textarea ref={textareaRef} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (ready) onSend(); } }} placeholder={studio ? "Describe what you want to generate…" : "Describe what you want to create…"} rows={3} disabled={busy}/>
+    <div className="composer-bottom"><div className="composer-tools"><button className="tool-button" onClick={onAttach} title="Attach reference"><Paperclip size={17}/><span>Attach</span></button><button className={`tool-button ${urlOpen ? "tool-active" : ""}`} onClick={onUrl} title="Add reference URL"><Globe2 size={16}/><span>Link</span></button><span className="tool-divider"/>{!studio && <div className="mode-select"><WandSparkles size={15}/><select value={mode} onChange={e => setMode(e.target.value)} aria-label="Creative output mode"><option value="auto">Auto mode</option><option value="image">Image</option><option value="video">Video</option></select><ChevronDown size={13}/></div>}</div><div className="composer-send"><span className="enter-hint">↵ to send</span><button className="send-button" onClick={onSend} disabled={!ready} aria-label="Send prompt">{busy ? <LoaderCircle className="spin" size={18}/> : <ArrowUp size={19}/>}</button></div></div>
   </div>;
 }
 
-function MessageBubble({ message, onCopy, onDownload, onPreview, onRefine }: any) {
+function MessageBubble({ message, convId, onCopy, onDownload, onPreview, onRefine, onCancelGeneration, onUseAsReference }: any) {
   const files = extractFiles(message.artifacts);
   return <motion.article className={`message-row ${message.role}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .3 }}>
     {message.role === "assistant" && <div className="assistant-avatar"><Aperture size={17}/></div>}
@@ -377,6 +611,7 @@ function MessageBubble({ message, onCopy, onDownload, onPreview, onRefine }: any
       <div className="message-meta"><strong>{message.role === "user" ? "You" : "MuseFlow Agent"}</strong><span>{formatTime(message.createdAt)}</span>{message.status === "working" && <span className="working-label"><span className="pulse-dot"/> Working</span>}</div>
       <div className={`message-content ${message.role === "user" ? "user-content" : "assistant-content"}`}>
         <p>{message.content}</p>
+        {message.generation && <GenerationCard generation={message.generation} onCancel={() => onCancelGeneration?.(message.generation)} onPreview={onPreview} onDownload={onDownload} onUseAsReference={onUseAsReference} busy={message.status === "working"}/>}
         {message.attachments?.length > 0 && <div className="message-attachments">{message.attachments.map((a: Attachment) => <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.kind === "image" ? <ImageIcon size={14}/> : <Video size={14}/>} {a.name} <ExternalLink size={12}/></a>)}</div>}
         {message.status === "working" && <div className="agent-progress"><span className="progress-orbit"><Sparkles size={15}/></span><div><strong>Creating your vision</strong><small>The agent is working through your request. This can take a little while for video.</small></div><div className="progress-track"><i/></div></div>}
         {message.error && <div className="error-card"><CircleHelp size={16}/><span>{typeof message.error === "string" ? message.error : JSON.stringify(message.error)}</span></div>}
@@ -399,3 +634,32 @@ function PendingCard({ input, answerText, setAnswerText, selectedOptions, setSel
 }
 
 function Modal({ title, subtitle, onClose, children }: any) { return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}><motion.div className="modal-panel" initial={{ opacity: 0, y: 16, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12 }} onClick={e => e.stopPropagation()}><div className="modal-header"><div><h3>{title}</h3><p>{subtitle}</p></div><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{children}</motion.div></motion.div>; }
+
+function GenerationCard({ generation: g, onCancel, onPreview, onDownload, onUseAsReference, busy }: any) {
+  const active = ["submitting", "queued", "in_progress"].includes(g.status);
+  const statusLabel: Record<string, string> = { submitting: "Submitting", queued: "Queued", in_progress: "Generating", completed: "Completed", failed: "Failed", cancelled: "Cancelled" };
+  const errMsg = typeof g.error === "string" ? g.error : g.error?.message;
+  return <div className={`gen-card status-${g.status}`}>
+    <div className="gen-card-head">
+      <span className="gen-card-icon"><WandSparkles size={15}/></span>
+      <div className="gen-card-title"><strong>{g.modelId}</strong><small>{g.endpoint}</small></div>
+      <span className={`gen-status status-${g.status}`}>{statusLabel[g.status] ?? g.status}{g.queuePosition != null && g.status === "queued" ? ` · #${g.queuePosition}` : ""}</span>
+      {active && <button className="gen-cancel" onClick={onCancel} title="Cancel generation"><Square size={11} fill="currentColor"/></button>}
+    </div>
+    {active && <div className="gen-progress"><i/></div>}
+    {g.status === "failed" && <div className="error-card"><CircleHelp size={16}/><span>{errMsg || "Generation failed."}</span></div>}
+    {g.status === "cancelled" && <div className="error-card"><CircleHelp size={16}/><span>Generation cancelled.</span></div>}
+    {(g.media ?? []).length > 0 && <div className={`media-grid ${g.media.length > 1 ? "multi" : ""}`}>{g.media.map((m: any, i: number) => (
+      <div className="media-card" key={m.url + i}>
+        {m.kind === "video"
+          ? <div className="video-wrap"><video src={m.url} controls preload="metadata"/><button className="media-expand" onClick={() => onPreview({ url: m.url, mime_type: m.mimeType, name: m.name })}><ExternalLink size={14}/></button></div>
+          : <button className="image-preview" onClick={() => onPreview({ url: m.url, mime_type: m.mimeType, name: m.name })}><img src={m.url} alt={m.name || "AI generated"}/><span className="image-open"><ExternalLink size={15}/></span></button>}
+        <div className="media-card-footer"><span><span className="media-type-dot"/>{m.kind === "video" ? "VIDEO" : "IMAGE"} · READY</span><div>
+          <button title="Use as reference" onClick={() => onUseAsReference?.(m)}><WandSparkles size={14}/></button>
+          <button title="Download" onClick={() => onDownload({ url: m.url, name: m.name })}><Download size={14}/></button>
+        </div></div>
+      </div>
+    ))}</div>}
+    {g.status === "completed" && !(g.media ?? []).length && <div className="no-media-note"><CircleHelp size={14}/> Completed with no media output.</div>}
+  </div>;
+}
