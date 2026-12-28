@@ -6,22 +6,6 @@ MuseFlow is a conversational AI creative workspace for image and video generatio
 
 Creative AI tools often force users to translate an idea into model names, prompt syntax and disconnected generation steps. MuseFlow starts with the user's goal instead: describe the outcome, let an agent coordinate the work, and keep the creative iteration in one conversation — with transparent model choice, cost controls and media management built in.
 
-## Key features
-
-- **Conversational creative agent** — natural-language prompts, follow-ups, clarifying questions and approvals in one fal conversation.
-- **Studio mode** — a direct model pipeline: pick a verified fal endpoint, set parameters, queue a generation, and watch it complete in the thread.
-- **Free image generation** — Pollinations Classic (`image.pollinations.ai`): no API key, no account. Signature-validated image bytes are returned to the browser; rate-limited (~1 image / 45 s per IP, 768×768 max).
-- **16 verified fal models** — text-to-image, image editing, text-to-video, image-to-video and reference-to-video via fal queue APIs.
-- **Central model registry** (`src/lib/fal/models.ts`) — every endpoint and parameter verified against official fal docs; unknown params are rejected, never forwarded.
-- **Async queue pipeline** — `queue.submit → status → result → cancel`; the browser polls every 4s and never blocks on long video jobs.
-- **Live generation cards** — queued/in-progress/completed/failed states, queue position, cancel button, media grid with video player, download, lightbox and "use as reference".
-- **Reference uploads** — images and video uploaded to fal storage (4 MB limit, MIME allowlist) or public https URLs; SSRF-guarded server-side.
-- **Media library** — every generation recorded locally with preview, download, reuse-as-reference and delete. fal CDN URLs may expire; download to keep.
-- **Cost protection** — confirmation gate showing endpoint, allowance status and pricing note before every unverified-free submission.
-- **Conversation history** — local browser history + fal conversation sync/reopen (Agent mode).
-- **Server-side credentials** — `FAL_KEY` never reaches the browser.
-- **fal Create handoff** — when the API account is restricted, Studio mode can open the official fal model page in a new tab (prompt copied to clipboard), and the user downloads the result and imports it back: PNG/JPG/WEBP/GIF/MP4/MOV/WEBM, persisted in IndexedDB, shown as a completed media card, added to the media library with preview/download/reuse/delete. No API call is made for this path.
-
 ## Screenshots
 
 ### MuseFlow Dashboard
@@ -47,6 +31,22 @@ Streamed agent activity and generated media rendered as cards in the conversatio
 ![Media Library](screenshots/media.png)
 
 Generated assets with preview, download, reuse-as-reference and delete actions.
+
+## Key features
+
+- **Conversational creative agent** — natural-language prompts, follow-ups, clarifying questions and approvals in one fal conversation.
+- **Studio mode** — a direct model pipeline: pick a verified fal endpoint, set parameters, queue a generation, and watch it complete in the thread.
+- **Free image generation** — Pollinations Classic (`image.pollinations.ai`): no API key, no account. Signature-validated image bytes are returned to the browser; rate-limited (~1 image / 45 s per IP, 768×768 max).
+- **16 verified fal models** — text-to-image, image editing, text-to-video, image-to-video and reference-to-video via fal queue APIs.
+- **Central model registry** (`src/lib/fal/models.ts`) — every endpoint and parameter verified against official fal docs; unknown params are rejected, never forwarded.
+- **Async queue pipeline** — `queue.submit → status → result → cancel`; the browser polls every 4s and never blocks on long video jobs.
+- **Live generation cards** — queued/in-progress/completed/failed states, queue position, cancel button, media grid with video player, download, lightbox and "use as reference".
+- **Reference uploads** — images and video uploaded to fal storage (4 MB limit, MIME allowlist) or public https URLs; SSRF-guarded server-side.
+- **Media library** — every generation recorded locally with preview, download, reuse-as-reference and delete. fal CDN URLs may expire; download to keep.
+- **Cost protection** — confirmation gate showing endpoint, allowance status and pricing note before every unverified-free submission.
+- **Conversation history** — local browser history + fal conversation sync/reopen (Agent mode).
+- **Server-side credentials** — `FAL_KEY` never reaches the browser.
+- **fal Create handoff** — when the API account is restricted, Studio mode can open the official fal model page in a new tab (prompt copied to clipboard), and the user downloads the result and imports it back: PNG/JPG/WEBP/GIF/MP4/MOV/WEBM, persisted in IndexedDB, shown as a completed media card, added to the media library with preview/download/reuse/delete. No API call is made for this path.
 
 ## How MuseFlow works
 
