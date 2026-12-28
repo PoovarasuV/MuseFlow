@@ -6,7 +6,7 @@ MuseFlow is a conversational AI creative workspace for image and video generatio
 
 Creative AI tools often force users to translate an idea into model names, prompt syntax and disconnected generation steps. MuseFlow starts with the user's goal instead: describe the outcome, let an agent coordinate the work, and keep the creative iteration in one conversation — with transparent model choice, cost controls and media management built in.
 
-## Screenshots
+## Application Screenshots
 
 ### MuseFlow Dashboard
 
