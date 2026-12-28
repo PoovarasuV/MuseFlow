@@ -1,158 +1,154 @@
 # MuseFlow — AI Creative Studio
 
-A polished, conversational AI creative workspace powered by the **fal Agent SDK**. Users describe a creative goal in natural language, collaborate with the agent, generate images and videos, attach references, answer agent questions and return to previous conversations.
+A conversational AI creative workspace powered by **fal.ai**. Two engines share one chat:
 
-> **Important:** The fal Agent SDK is currently alpha. This project pins the SDK version used in fal's official quickstart: `@fal-ai/client@1.11.0-alpha.4`. The application requires a fal API key with the **AGENT** permission preset. Media generation can incur charges.
+- **Agent mode** — the fal Agent SDK (`@fal-ai/client` alpha) plans, asks questions, and generates conversationally.
+- **Studio mode** — a direct model pipeline: pick a verified fal endpoint, set parameters, queue a generation, and watch it complete in the thread.
+
+> **Cost safety:** MuseFlow never retries failed requests, never switches models after a failure, and never substitutes a paid fallback. Every Studio generation shows the endpoint and billing status and requires explicit confirmation because fal free-allowance eligibility cannot be verified through the API.
 
 ## Version 1 — what ships
 
-1. **Conversational creative agent** — natural-language prompts and follow-up turns in the same fal conversation.
-2. **Image and video generation** — ask for either or let the agent choose the creative workflow.
-3. **Live progress** — server-sent events stream agent snapshots and task state to the chat.
-4. **Agent questions and approvals** — render pending questions/options and approval decisions, submit answers with `responses.answer()`, and resume the same response.
-5. **Reference uploads** — attach images and videos; files are uploaded to fal storage and referenced in the agent input. Public reference URLs can also be supplied.
-6. **Media in the thread** — generated image previews, playable video, lightbox preview, download and refine actions.
-7. **Conversation history** — browser-local conversation history plus fal conversation IDs; sync and reopen accessible fal conversations.
-8. **Creative prompt recipes** — built-in reusable starting points for product imagery, video, photo editing and campaigns.
-9. **Responsive product UI** — desktop/mobile layouts, drag-and-drop upload, loading/error/empty states, cancellation and toasts.
-10. **Server-side credentials** — the fal API key is never sent to the browser.
+1. **Conversational creative agent** (fal Agent SDK) — natural-language prompts, follow-ups, clarifying questions and approvals in one fal conversation.
+2. **Studio mode with 16 verified models** — text-to-image, image editing, text-to-video, image-to-video and reference-to-video via fal queue APIs.
+3. **Central model registry** (`src/lib/fal/models.ts`) — every endpoint and parameter verified against official fal docs; unknown params are rejected, never forwarded.
+4. **Async queue pipeline** — `queue.submit → status → result → cancel`; the browser polls every 4s and never blocks on long video jobs.
+5. **Live generation cards** — queued/in-progress/completed/failed states, queue position, cancel button, media grid with video player, download, lightbox and "use as reference".
+6. **Reference uploads** — images and video uploaded to fal storage (4 MB limit, MIME allowlist) or public https URLs; SSRF-guarded server-side.
+7. **Media library** — every generation recorded locally with preview, download, reuse-as-reference and delete. fal CDN URLs may expire; download to keep.
+8. **Cost protection** — confirmation gate showing endpoint, allowance status and pricing note before every unverified-free submission.
+9. **Conversation history** — local browser history + fal conversation sync/reopen (Agent mode).
+10. **Server-side credentials** — `FAL_KEY` never reaches the browser.
 
 ## Version 2 — next priorities
 
-1. **Authentication and user accounts** — multi-user identity, workspace ownership and cross-device sync.
-2. **Persistent application database** — store local app metadata, message snapshots and media references in Postgres rather than browser storage.
-3. **Custom saved skills** — create, edit, share and invoke user-defined fal skills.
-4. **Project memory and collections** — group conversations and assets by brand/client/project.
-5. **Audio and 3D generation** — extend the same agent workspace to additional modalities.
-6. **Team collaboration** — shared projects, comments, approvals and roles.
-7. **Usage and billing controls** — quotas, cost estimates and generation spend reporting.
-8. **Advanced model controls** — expose model preferences and generation settings when useful, while keeping automatic agent selection as the default.
+1. **Authentication and accounts** — multi-user identity, ownership and cross-device sync.
+2. **Persistent database** — Postgres for conversations, generation records and media metadata (the code is already shaped for it).
+3. **Permanent media storage** — copy fal CDN outputs to owned storage before URLs expire.
+4. **Custom saved skills** — user-defined reusable recipes.
+5. **Audio and 3D generation** — additional modalities through the same Studio pipeline.
+6. **Team collaboration** — shared projects, comments, approvals.
+7. **Usage/billing dashboard** — real allowance tracking if fal exposes it.
+8. **Agent ↔ Studio handoff** — let the Agent mode invoke Studio models as tools.
 
 ## Stack
 
-- Next.js App Router + React + TypeScript
-- Bespoke responsive CSS design system
-- fal Agent SDK (`@fal-ai/client@1.11.0-alpha.4`)
-- Framer Motion and Lucide React
-- Browser localStorage for local conversation snapshots
-- Next.js route handlers for secure server-side SDK calls and file uploads
+- Next.js 15 App Router + React 19 + TypeScript
+- Bespoke responsive CSS design system (dark theme)
+- `@fal-ai/client@1.11.0-alpha.4` — Agent SDK **and** queue/storage APIs
+- Framer Motion, Lucide React
+- localStorage for conversation + generation history (browser-local, not cloud)
 
 ## Requirements
 
-- Node.js **22.22 or later** (the official Agent SDK examples specify this minimum)
-- npm
-- A fal account and API key with **AGENT** permission
-- Network access to fal services
+- Node.js **22.22+**, npm
+- A fal API key. For **Agent mode** it needs the **AGENT** permission preset; for **Studio mode** standard model API permissions. Note: fal may lock accounts without credits — Studio mode surfaces lock/balance errors clearly and never retries.
 
-## Run locally (macOS)
+## Run locally
 
 ```bash
-# 1. Extract the ZIP and enter the project folder
 cd museflow
-
-# 2. Install dependencies
 npm install
-
-# 3. Create your local environment file
-cp .env.example .env.local
-
-# 4. Edit .env.local and set your fal API key
-# FAL_KEY=your_fal_agent_api_key
-
-# 5. Start the development server
-npm run dev
+cp .env.example .env.local   # then set FAL_KEY
+npm run dev                  # http://localhost:3000
 ```
 
-Open http://localhost:3000.
-
-Useful verification commands:
+Verification:
 
 ```bash
-npm run typecheck
+npm run typecheck   # tsc --noEmit
+npm run test        # mocked unit tests, no fal calls, no credits used
 npm run build
 ```
 
 ## Environment variables
 
 | Variable | Required | Description |
-|---|---:|---|
-| `FAL_KEY` | Yes | fal API key with the **AGENT** permission preset. Server-only. |
+|---|---|---|
+| `FAL_KEY` | Yes | fal API key. Server-only. Never prefix with `NEXT_PUBLIC_`. |
 
-Do not prefix `FAL_KEY` with `NEXT_PUBLIC_`. Never commit `.env.local`.
+## Architecture
 
-## fal setup
+```
+src/lib/fal/
+  client.ts       server-only fal client (queue + storage + agent)
+  models.ts       central registry: 16 models, verified endpoints & params, allowance status
+  validation.ts   request parsing, param/media validation, SSRF guard
+  queue.ts        submit/status/result/cancel wrappers (no retries)
+  generation.ts   fal input builder + output normalizer
+  errors.ts       fal error → safe user-facing messages
+src/lib/fal.ts    Agent SDK client (optional, isolated)
+src/app/api/
+  models/                 GET  model catalog for the selector
+  generate/               POST validate + submit to fal queue
+  generation/[requestId]/ GET  poll status/result · POST .../cancel
+  upload/                 POST validate + upload reference media to fal storage
+  agent/*                 Agent SDK routes (run, answer, cancel, conversations, history)
+```
 
-1. Sign in at [fal Dashboard](https://fal.ai/dashboard/keys).
-2. Create a new API key.
-3. Select the **AGENT** permission preset (not a browser-exposed key).
-4. Copy the key into `.env.local` as `FAL_KEY=...`.
-5. Restart `npm run dev` after editing environment variables.
-6. Send a short test prompt such as: `Create a cinematic product photograph of a cobalt-blue glass perfume bottle on a warm stone surface.`
-7. Test a video request and a follow-up refinement in the same conversation.
+## Model registry (all endpoints verified against fal docs, Dec 2026)
 
-Official docs:
-- [Agent SDK overview](https://fal.ai/docs/documentation/agent/sdk)
-- [Agent SDK quickstart](https://fal.ai/docs/documentation/agent/sdk/quickstart)
-- [Client configuration](https://fal.ai/docs/documentation/agent/sdk/configuration)
-- [Responses and recovery](https://fal.ai/docs/documentation/agent/sdk/responses)
-- [Questions and approvals](https://fal.ai/docs/documentation/agent/sdk/inputs)
-- [Media and costs](https://fal.ai/docs/documentation/agent/sdk/media)
-- [Conversations and history](https://fal.ai/docs/documentation/agent/sdk/resources)
+| Model | Endpoint | Capability |
+|---|---|---|
+| Nano Banana 3 | `google/nano-banana-3` | text-to-image (1K–8K) |
+| Nano Banana 3 Edit | `google/nano-banana-3/edit` | image edit (≤14 refs) |
+| FLUX.3 Klein | `blackforestlabs/flux-3/klein/text-to-image` | text-to-image |
+| FLUX.3 Klein Edit | `blackforestlabs/flux-3/klein/edit-image` | image edit (≤10 refs) |
+| Krea 3 | `krea/v3/text-to-image` | text-to-image |
+| Krea 3 Edit | `krea/v3/edit` | image edit (≤8 refs) |
+| Z Image Turbo | `fal-ai/z-image/turbo` | text-to-image |
+| FLUX.2 Klein 9B | `fal-ai/flux-2/klein/9b` + `/edit` | text-to-image / edit |
+| HappyWan | `alibaba/happy-wan/text-to-video` + `/image-to-video` | video (≤1080p, 2–45s) |
+| HappyWan Prime | `alibaba/happy-wan/prime/*` | video (≤4K, HDR option) |
+| MiniMax H3 | `minimax/h3/text-to-video`, `/image-to-video`, `/reference-to-video` | video (2K, native audio) |
 
-## How the core flow works
+> Naming note: the brief's "MiniMax H3 Max" / "H3 Max Turbo" map to fal's **MiniMax H3** endpoints (`minimax/h3/*`). "Krea 3" is `krea/v3/*`.
 
-1. The browser sends a prompt, optional reference uploads and optional public URL to `/api/agent/run`.
-2. The server creates a fal conversation if this is a new session.
-3. The server calls `createFalClient().agent.stream()` and streams complete response snapshots to the browser using SSE.
-4. The UI renders assistant text, artifact files, status and any pending input requests.
-5. For a clarification or approval, the UI sends the exact returned request IDs and selected option IDs to `/api/agent/answer`.
-6. The server calls `agent.responses.answer()` and resumes the same response with `agent.responses.stream()`.
-7. Uploaded files are validated server-side and uploaded to fal storage; only their returned URLs are passed into agent input content parts.
-8. Browser history keeps a local snapshot for convenience. The fal conversation ID is also saved so the app can sync and reopen conversations available to that fal account.
+## Free allowance & cost protection
+
+- The fal dashboard shows promotional free allowances, but **the API does not expose remaining quota**, and dashboard listings do not prove API eligibility. Every model is therefore marked `apiVerified: false` and labeled *"Free allowance availability not verified"* in the UI.
+- Before any Studio submission, a confirmation modal shows the **endpoint**, **allowance status** and **pricing note**, and requires an explicit acknowledgement.
+- No automatic retries, no model switching after failure, no paid fallback — by design.
+- Published list prices are shown as notes only; they are not free-eligibility proof.
 
 ## API routes
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/agent/run` | POST | Create/reuse a fal conversation and stream a new agent turn |
-| `/api/agent/answer` | POST | Submit an answer/approval and stream the resumed response |
-| `/api/agent/cancel` | POST | Cancel an active response |
-| `/api/agent/conversations` | GET / DELETE | List or delete fal conversations |
-| `/api/agent/history?id=...` | GET | Read fal conversation history |
-| `/api/upload` | POST | Validate and upload image/video references to fal storage |
+| `/api/models` | GET | Model catalog (no secrets) |
+| `/api/generate` | POST | Validate + `queue.submit`; returns `requestId` |
+| `/api/generation/[requestId]` | GET | Poll status; returns normalized media on completion |
+| `/api/generation/[requestId]/cancel` | POST | Cancel a queued/running request |
+| `/api/upload` | POST | Upload reference media to fal storage (≤4 MB) |
+| `/api/agent/run` | POST | Agent SDK stream (SSE) |
+| `/api/agent/answer` | POST | Answer agent questions/approvals |
+| `/api/agent/cancel` | POST | Cancel agent response |
+| `/api/agent/conversations` | GET/DELETE | List/delete fal conversations |
+| `/api/agent/history` | GET | Reopen fal conversation history |
 
-## Upload limits and accepted files
+## Security
 
-- Maximum 4 MB per file (kept below common serverless request-body limits).
-- Images: PNG, JPEG, WEBP, GIF.
-- Videos: MP4, QuickTime/MOV, WEBM.
-- Up to five attachments per prompt.
-- Public URLs can be pasted into the Link field. The user must ensure that the URL is publicly accessible to fal's runtime.
+- `FAL_KEY` is server-only; all fal calls happen in route handlers.
+- Model IDs are restricted to the registry — endpoint URLs can never come from user input.
+- Params are whitelisted per model; unknown keys are dropped, enums/ranges enforced.
+- Media URLs must be public `https://` (no credentials, no private hosts, no non-default ports).
+- Uploads: MIME allowlist + 4 MB cap.
+- Errors are normalized; credentials and raw internals are never returned.
 
-## Production deployment (Vercel)
+## Current implementation status
 
-1. Push the project to a public or reviewer-accessible GitHub repository.
-2. Import the repository into [Vercel](https://vercel.com/new).
-3. In Vercel Project Settings → Environment Variables, add `FAL_KEY` for Production (and Preview if you want previews to generate media).
-4. Deploy. Use Node.js 22.22+ in the build/runtime environment.
-5. The agent routes are configured for up to 300 seconds because video generation can be long-running. Your hosting plan must support that function duration; otherwise lower `maxDuration` in the route handlers or use a Node host that supports longer requests.
-6. Test generation on the deployed URL. Verify the API key is set in the correct Vercel environment.
-7. Do not include `.env.local` in the repository.
+- ✅ Agent mode end-to-end (requires AGENT-preset key + account in good standing)
+- ✅ Studio mode: registry, validation, queue submit/poll/cancel, generation cards, media library, cost gate
+- ✅ 39 mocked unit tests (`npm run test`) — no fal calls
+- ⚠️ **Not yet verified with a real generation** — awaiting your approval for one controlled test
+- ⚠️ fal account must have AGENT preset (Agent mode) and usable credits/free eligibility (Studio mode)
 
-## Troubleshooting
+## Deployment (Vercel)
 
-- **Missing FAL_KEY:** add it to `.env.local` and restart the dev server.
-- **Permission denied / 401 / 403:** create a key with the fal **AGENT** permission preset.
-- **SDK package mismatch:** do not upgrade the alpha SDK casually; use the pinned version in `package.json` and the version in fal's quickstart.
-- **Generation fails:** inspect the returned error, verify the fal account has Agent access/credits, and try a shorter prompt.
-- **Upload fails:** check file type/size and ensure your key can upload files.
-- **Video is slow:** video generation may take longer than images; keep the tab open while the request is streaming.
-- **Conversation not visible after clearing browser data:** use “Sync fal history” to list conversations accessible to the configured fal account.
-
-## Security and production notes
-
-This is an assignment-ready prototype, not a hardened multi-tenant production SaaS. The fal key is server-side and uploads are size/type validated. Before opening the app to untrusted public traffic, add authentication, per-user authorization, rate limits, abuse controls, CSRF/origin policy, durable database storage, audit logging and a user-level spend budget. The localStorage history is specific to the current browser profile.
+1. Push to a reviewer-accessible repo, import into Vercel.
+2. Add `FAL_KEY` in project env vars.
+3. Node 22.22+; agent routes allow `maxDuration = 300`.
 
 ## License
 
-Created as a hiring-assignment prototype for evaluation. Review fal's terms and the terms of any selected model before production use.
+Hiring-assignment prototype. Review fal's terms before production use.
