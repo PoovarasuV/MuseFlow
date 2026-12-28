@@ -6,7 +6,7 @@ import {
   Aperture, ArrowRight, ArrowUp, BadgeCheck, Check, CheckCircle2, ChevronDown,
   ChevronRight, CircleHelp, Copy, Download, ExternalLink, Film, Globe2,
   Image as ImageIcon, Import, Layers3, LoaderCircle, Menu, MessageSquare, MoreHorizontal,
-  Paperclip, Plus, RefreshCw, Search, Settings2, Sparkles, Square, Trash2,
+  Paperclip, Plus, RefreshCw, Search, Settings2, SlidersHorizontal, Sparkles, Square, Trash2,
   Upload, Video, WandSparkles, X, Zap
 } from "lucide-react";
 import { idbPut, idbGet, idbDelete } from "@/lib/media-db";
@@ -772,52 +772,83 @@ function ArrowUpRight(props: any) { return <ArrowRight {...props} className="arr
 function ShieldIcon() { return <BadgeCheck size={13}/>; }
 
 function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachment, onSend, onAttach, onUrl, urlOpen, referenceUrl, setReferenceUrl, busy, textareaRef, engine, setEngine, models, selectedModelId, setSelectedModelId, selectedModel, genParams, setGenParams, studioMedia, removeStudioMedia, onFalCreate, onImport, falContext, onClearFalContext, provider, onSwitchProvider }: any) {
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const studio = engine === "studio";
   const ready = (prompt.trim() || attachments.length || studioMedia.length || referenceUrl.trim()) && !busy && (!studio || !!selectedModel);
   const imageModels = models.filter((m: ModelInfo) => m.kind === "image");
   const videoModels = models.filter((m: ModelInfo) => m.kind === "video");
   const visibleParams = (selectedModel?.params ?? []).filter((p: ModelParamInfo) => p.key !== "prompt");
   const setParam = (key: string, value: unknown) => setGenParams((prev: Record<string, unknown>) => ({ ...prev, [key]: value }));
+  const chipLabel = studio ? `${provider === "fal" ? "fal.ai" : "Free API"}${selectedModel ? ` · ${selectedModel.name}` : ""}` : "Agent";
+
+  useEffect(() => {
+    if (!plusOpen && !settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setPlusOpen(false); setSettingsOpen(false); } };
+    const onClick = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".composer")) { setPlusOpen(false); setSettingsOpen(false); } };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onClick);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onClick); };
+  }, [plusOpen, settingsOpen]);
+
   return <div className={`composer ${busy ? "composer-busy" : ""}`}>
-    <div className="engine-toggle">
-      <button className={!studio ? "engine-active" : ""} onClick={() => setEngine("agent")} type="button"><Sparkles size={13}/> Agent</button>
-      <button className={studio ? "engine-active" : ""} onClick={() => setEngine("studio")} type="button"><WandSparkles size={13}/> Studio</button>
-    </div>
-    {studio && (
-      <div className="studio-controls">
-        <div className="provider-toggle">
-          <button type="button" className={provider === "fal" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("fal")}>fal.ai</button>
-          <button type="button" className={provider === "pollinations" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("pollinations")}>Free API</button>
+    {settingsOpen && (
+      <div className="gen-settings">
+        <div className="engine-toggle">
+          <button className={!studio ? "engine-active" : ""} onClick={() => setEngine("agent")} type="button"><Sparkles size={13}/> Agent</button>
+          <button className={studio ? "engine-active" : ""} onClick={() => setEngine("studio")} type="button"><WandSparkles size={13}/> Studio</button>
         </div>
-        <div className="model-select model-select-wide"><select value={selectedModelId} onChange={e => { setSelectedModelId(e.target.value); setGenParams({}); }} aria-label="Model">
-          <optgroup label="Image models">{imageModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
-          <optgroup label="Video models">{videoModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
-        </select><ChevronDown size={13}/></div>
-        {selectedModel && <div className="model-meta"><span>{selectedModel.endpoint}</span><span className={`allowance-tag ${selectedModel.allowance.apiVerified ? "verified" : "unverified"}`}>{selectedModel.allowance.apiVerified ? "Free verified" : "Free not verified"}</span></div>}
-        {visibleParams.length > 0 && <div className="param-row">
-          {visibleParams.map((p: ModelParamInfo) => p.type === "enum" ? (
-            <label key={p.key} className="param-control"><span>{p.label}</span><select value={String(genParams[p.key] ?? p.default ?? "")} onChange={e => setParam(p.key, e.target.value)}>{(p.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}</select></label>
-          ) : p.type === "boolean" ? (
-            <label key={p.key} className="param-control param-check"><input type="checkbox" checked={Boolean(genParams[p.key] ?? p.default ?? false)} onChange={e => setParam(p.key, e.target.checked)}/><span>{p.label}</span></label>
-          ) : p.type === "integer" || p.type === "number" ? (
-            <label key={p.key} className="param-control"><span>{p.label}</span><input type="number" min={p.min} max={p.max} value={genParams[p.key] !== undefined ? String(genParams[p.key]) : ""} placeholder={String(p.default ?? "")} onChange={e => setParam(p.key, e.target.value === "" ? undefined : Number(e.target.value))}/></label>
-          ) : p.type === "string" && !p.required ? (
-            <label key={p.key} className="param-control"><span>{p.label}</span><input type="text" value={String(genParams[p.key] ?? "")} placeholder={p.label} onChange={e => setParam(p.key, e.target.value)}/></label>
-          ) : null)}
-        </div>}
-        {studioMedia.length > 0 && <div className="attachment-tray">{studioMedia.map((m: StudioMedia, i: number) => <div className="attachment-chip" key={m.url}><ImageIcon size={14}/><span>{m.name ?? "reference"}</span><button onClick={() => removeStudioMedia(i)}><X size={13}/></button></div>)}</div>}
-        {provider === "fal" && <div className="fal-create-row">
-          <button type="button" className="fal-create-button" onClick={onFalCreate} disabled={!selectedModel} title="Opens fal.ai in a new tab — generation happens on fal's website, not through MuseFlow's API"><ExternalLink size={13}/> Generate using fal Create</button>
-          <button type="button" className="fal-create-button secondary" onClick={onImport} title="Import a file you downloaded from fal Create"><Import size={13}/> Import result</button>
-          <span className="fal-create-hint">fal Create runs on fal.ai — download the result, then import it here.</span>
-          {falContext && <span className="fal-waiting"><span className="pulse-dot"/> Waiting for fal Create result <button type="button" onClick={onClearFalContext} title="Clear"><X size={11}/></button></span>}
-        </div>}
+        {studio ? (
+          <>
+            <div className="provider-toggle">
+              <button type="button" className={provider === "fal" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("fal")}>fal.ai</button>
+              <button type="button" className={provider === "pollinations" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("pollinations")}>Free API</button>
+            </div>
+            <div className="model-select model-select-wide"><select value={selectedModelId} onChange={e => { setSelectedModelId(e.target.value); setGenParams({}); }} aria-label="Model">
+              <optgroup label="Image models">{imageModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
+              <optgroup label="Video models">{videoModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
+            </select><ChevronDown size={13}/></div>
+            {selectedModel && <div className="model-meta"><span>{selectedModel.endpoint}</span><span className={`allowance-tag ${selectedModel.allowance.apiVerified ? "verified" : "unverified"}`}>{selectedModel.allowance.apiVerified ? "Free verified" : "Free not verified"}</span></div>}
+            {visibleParams.length > 0 && <div className="param-row">
+              {visibleParams.map((p: ModelParamInfo) => p.type === "enum" ? (
+                <label key={p.key} className="param-control"><span>{p.label}</span><select value={String(genParams[p.key] ?? p.default ?? "")} onChange={e => setParam(p.key, e.target.value)}>{(p.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}</select></label>
+              ) : p.type === "boolean" ? (
+                <label key={p.key} className="param-control param-check"><input type="checkbox" checked={Boolean(genParams[p.key] ?? p.default ?? false)} onChange={e => setParam(p.key, e.target.checked)}/><span>{p.label}</span></label>
+              ) : p.type === "integer" || p.type === "number" ? (
+                <label key={p.key} className="param-control"><span>{p.label}</span><input type="number" min={p.min} max={p.max} value={genParams[p.key] !== undefined ? String(genParams[p.key]) : ""} placeholder={String(p.default ?? "")} onChange={e => setParam(p.key, e.target.value === "" ? undefined : Number(e.target.value))}/></label>
+              ) : p.type === "string" && !p.required ? (
+                <label key={p.key} className="param-control"><span>{p.label}</span><input type="text" value={String(genParams[p.key] ?? "")} placeholder={p.label} onChange={e => setParam(p.key, e.target.value)}/></label>
+              ) : null)}
+            </div>}
+            {studioMedia.length > 0 && <div className="attachment-tray">{studioMedia.map((m: StudioMedia, i: number) => <div className="attachment-chip" key={m.url}><ImageIcon size={14}/><span>{m.name ?? "reference"}</span><button onClick={() => removeStudioMedia(i)}><X size={13}/></button></div>)}</div>}
+            {provider === "fal" && <div className="fal-create-row">
+              <button type="button" className="fal-create-button" onClick={onFalCreate} disabled={!selectedModel} title="Opens fal.ai in a new tab — generation happens on fal's website, not through MuseFlow's API"><ExternalLink size={13}/> Generate using fal Create</button>
+              <button type="button" className="fal-create-button secondary" onClick={onImport} title="Import a file you downloaded from fal Create"><Import size={13}/> Import result</button>
+              <span className="fal-create-hint">fal Create runs on fal.ai — download the result, then import it here.</span>
+              {falContext && <span className="fal-waiting"><span className="pulse-dot"/> Waiting for fal Create result <button type="button" onClick={onClearFalContext} title="Clear"><X size={11}/></button></span>}
+            </div>}
+          </>
+        ) : (
+          <div className="mode-select"><WandSparkles size={15}/><select value={mode} onChange={e => setMode(e.target.value)} aria-label="Creative output mode"><option value="auto">Auto mode</option><option value="image">Image</option><option value="video">Video</option></select><ChevronDown size={13}/></div>
+        )}
       </div>
     )}
+    {plusOpen && (
+      <div className="plus-menu">
+        <button type="button" onClick={() => { setPlusOpen(false); onAttach(); }}><Paperclip size={15}/> Attach files</button>
+        <button type="button" onClick={() => { setPlusOpen(false); onUrl(); }}><Globe2 size={15}/> Add link</button>
+        {studio && <button type="button" onClick={() => { setPlusOpen(false); onImport(); }}><Import size={15}/> Import result</button>}
+      </div>
+    )}
+    <div className="composer-bar">
+      <button type="button" className={`icon-btn composer-plus-btn ${plusOpen ? "active" : ""}`} onClick={() => { setPlusOpen(v => !v); setSettingsOpen(false); }} title="Add attachments and links" aria-label="Add attachments"><Plus size={19}/></button>
+      <textarea ref={textareaRef} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (ready) onSend(); } }} placeholder={studio ? "Describe what you want to generate…" : "Describe what you want to create…"} rows={1} disabled={busy}/>
+      <span className="composer-chip" title="Current engine and model">{chipLabel}</span>
+      <button type="button" className={`icon-btn composer-settings-btn ${settingsOpen ? "active" : ""}`} onClick={() => { setSettingsOpen(v => !v); setPlusOpen(false); }} title="Generation settings" aria-label="Generation settings"><SlidersHorizontal size={17}/></button>
+      <button className="send-button" onClick={onSend} disabled={!ready} aria-label="Send prompt">{busy ? <LoaderCircle className="spin" size={18}/> : <ArrowUp size={19}/>}</button>
+    </div>
     {attachments.length > 0 && <div className="attachment-tray">{attachments.map((a: Attachment, i: number) => <div className="attachment-chip" key={a.url}>{a.kind === "image" ? <ImageIcon size={14}/> : <Video size={14}/>}<span>{a.name}</span><button onClick={() => removeAttachment(i)}><X size={13}/></button></div>)}</div>}
     {urlOpen && <div className="url-entry"><Globe2 size={16}/><input value={referenceUrl} onChange={e => setReferenceUrl(e.target.value)} placeholder="Paste a public image, video or reference URL…"/><button onClick={onUrl}><X size={14}/></button></div>}
-    <textarea ref={textareaRef} value={prompt} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (ready) onSend(); } }} placeholder={studio ? "Describe what you want to generate…" : "Describe what you want to create…"} rows={3} disabled={busy}/>
-    <div className="composer-bottom"><div className="composer-tools"><button className="tool-button" onClick={onAttach} title="Attach reference"><Paperclip size={17}/><span>Attach</span></button><button className={`tool-button ${urlOpen ? "tool-active" : ""}`} onClick={onUrl} title="Add reference URL"><Globe2 size={16}/><span>Link</span></button><span className="tool-divider"/>{!studio && <div className="mode-select"><WandSparkles size={15}/><select value={mode} onChange={e => setMode(e.target.value)} aria-label="Creative output mode"><option value="auto">Auto mode</option><option value="image">Image</option><option value="video">Video</option></select><ChevronDown size={13}/></div>}</div><div className="composer-send"><span className="enter-hint">↵ to send</span><button className="send-button" onClick={onSend} disabled={!ready} aria-label="Send prompt">{busy ? <LoaderCircle className="spin" size={18}/> : <ArrowUp size={19}/>}</button></div></div>
   </div>;
 }
 
