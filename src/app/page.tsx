@@ -34,6 +34,7 @@ type GenerationState = {
   requestId?: string; modelId: string; endpoint: string; status: "submitting" | "queued" | "in_progress" | "completed" | "failed" | "cancelled";
   queuePosition?: number | null; media?: GenerationMedia[];
   error?: { code: string; message: string } | string; prompt: string; createdAt: number;
+  provider?: string; providerName?: string; modelName?: string;
 };
 type StudioMedia = { url: string; mimeType?: string; kind?: string; name?: string };
 
@@ -45,6 +46,22 @@ const PROMPTS = [
   { icon: WandSparkles, label: "Edit a photo", prompt: "Please refine this reference image. Preserve the main subject and composition, improve the lighting and visual polish, and make it feel like a premium campaign.", mode: "image" },
   { icon: Layers3, label: "Build a campaign", prompt: "Develop a cohesive visual campaign with a hero image and supporting creative directions for a modern lifestyle brand. Keep the visual language consistent.", mode: "auto" },
 ];
+
+// Free provider catalog — Pollinations Classic API (no key, no card, best-effort).
+const FREE_MODELS: ModelInfo[] = [{
+  id: "pollinations-sana", name: "Sana — Pollinations", provider: "Pollinations AI", kind: "image",
+  capability: "text-to-image", endpoint: "image.pollinations.ai/prompt",
+  description: "Free classic API — no key required. 1 image per 45s per IP, max 768×768.",
+  params: [
+    { key: "width", label: "Width", type: "integer", default: 768, min: 256, max: 2048 },
+    { key: "height", label: "Height", type: "integer", default: 768, min: 256, max: 2048 },
+    { key: "seed", label: "Seed", type: "integer", min: 0, max: 999999999 },
+  ],
+  maxMedia: 0, mediaFields: [],
+  allowance: { kind: "free", label: "Free — no key required", apiVerified: true },
+  priceNote: "Free best-effort API · rate-limited per IP · Pollinations logo included",
+  status: "active",
+}];
 
 function uid() { return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`; }
 function titleFrom(text: string) { return text.trim().replace(/\s+/g, " ").slice(0, 48) || "Untitled creation"; }
@@ -88,6 +105,7 @@ export default function Home() {
   const [falCreateContext, setFalCreateContext] = useState<{ modelId: string; prompt: string } | null>(() => {
     try { return JSON.parse(sessionStorage.getItem("museflow.falcreate.v1") ?? "null"); } catch { return null; }
   });
+  const [provider, setProvider] = useState<"fal" | "pollinations">("fal");
   const importRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -136,7 +154,8 @@ export default function Home() {
 
   const active = conversations.find(c => c.id === activeId) ?? null;
   const messages = active?.messages ?? [];
-  const selectedModel = models.find(m => m.id === selectedModelId) ?? null;
+  const activeModels = provider === "fal" ? models : FREE_MODELS;
+  const selectedModel = activeModels.find(m => m.id === selectedModelId) ?? null;
   const filtered = useMemo(() => conversations.filter(c => c.title.toLowerCase().includes(search.toLowerCase())), [conversations, search]);
 
   const updateConversation = useCallback((id: string, updater: (c: Conversation) => Conversation) => {
@@ -198,7 +217,7 @@ export default function Home() {
     if (pendingInputs.length && response.id) setActivePending({ messageId: assistantId, responseId: response.id, inputs: pendingInputs });
   };
 
-  const modelName = (id: string) => models.find(m => m.id === id)?.name ?? id;
+  const modelName = (id: string) => [...models, ...FREE_MODELS].find(m => m.id === id)?.name ?? id;
 
   const upsertLibraryRecord = (gen: GenerationState) => {
     setLibrary(prev => {
@@ -219,10 +238,71 @@ export default function Home() {
     return assistantMessage.id;
   };
 
+  const switchProvider = (p: "fal" | "pollinations") => {
+    if (p === provider) return;
+    setProvider(p);
+    const pool = p === "fal" ? models : FREE_MODELS;
+    setSelectedModelId(pool[0]?.id ?? "");
+    setGenParams({});
+  };
+
+  // Free provider path — Pollinations Classic API. No fal involvement, no cost gate.
+  const sendFreeGeneration = async (override?: string) => {
+    const text = (override ?? prompt).trim();
+    const model = selectedModel;
+    if (!model || busy) return;
+    if (!text) { setToast("Enter a prompt for the free image API."); return; }
+    if (studioMedia.length || attachments.length) { setToast("The free Pollinations API is text-to-image only — remove reference media to continue."); return; }
+    let conv = active;
+    if (!conv) {
+      const id = uid(); conv = { id, title: titleFrom(text), updatedAt: Date.now(), messages: [] };
+      setActiveId(id);
+    }
+    const convId = conv.id;
+    const gen: GenerationState = {
+      modelId: model.id, modelName: model.name, endpoint: model.endpoint,
+      provider: "pollinations", providerName: "Pollinations AI",
+      status: "in_progress", prompt: text, createdAt: Date.now(),
+    };
+    const assistantId = appendStudioMessages(conv, convId, text, [], gen);
+    setPrompt(""); setBusy(true); setActivePending(null);
+    try {
+      const res = await fetch("/api/free-generate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: text, width: genParams.width, height: genParams.height, seed: genParams.seed }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data?.error?.message || data?.error || "Free generation failed");
+      // Persist the result in IndexedDB so it survives reloads; fall back to the remote URL.
+      let mediaUrl = data.image.url;
+      let localKey: string | undefined;
+      try {
+        const blob = await (await fetch(data.image.url)).blob();
+        localKey = `free-${uid()}`;
+        await idbPut(localKey, blob, { name: `${model.name}.jpg`, mimeType: data.image.mimeType || "image/jpeg", source: "pollinations" });
+        mediaUrl = URL.createObjectURL(blob);
+      } catch { /* remote URL still works for preview/download */ }
+      const done: GenerationState = {
+        ...gen, status: "completed",
+        media: [{ url: mediaUrl, kind: "image", mimeType: data.image.mimeType || "image/jpeg", name: `${model.name}.jpg`, localKey, source: "pollinations", size: undefined }],
+      };
+      patchMessage(convId, assistantId, { status: "complete", content: `Done — generated by ${data.providerName} (${data.modelName}).`, generation: done });
+      upsertLibraryRecord(done);
+    } catch (e: any) {
+      const failed: GenerationState = { ...gen, status: "failed", error: { code: "FREE_GEN_FAILED", message: e.message || "Generation failed" } };
+      patchMessage(convId, assistantId, { status: "error", content: "Free generation failed.", error: e.message, generation: failed });
+      upsertLibraryRecord(failed);
+      setToast(e.message || "Generation failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sendStudio = async (override?: string) => {
     const text = (override ?? prompt).trim();
     const model = selectedModel;
     if (!model) { setToast("Choose a model first."); return; }
+    if (provider === "pollinations") { await sendFreeGeneration(text); return; }
     if (busy) return;
     const media: StudioMedia[] = [...studioMedia, ...attachments.map(a => ({ url: a.url, mimeType: a.mimeType, kind: a.kind, name: a.name }))];
     const needsMedia = model.capability !== "text-to-image" && model.capability !== "text-to-video";
@@ -237,7 +317,7 @@ export default function Home() {
         setActiveId(id);
       }
       const convId = conv.id;
-      const gen: GenerationState = { modelId: model.id, endpoint: model.endpoint, status: "submitting", prompt: text, createdAt: Date.now() };
+      const gen: GenerationState = { modelId: model.id, modelName: model.name, endpoint: model.endpoint, provider: "fal", providerName: "fal.ai", status: "submitting", prompt: text, createdAt: Date.now() };
       const assistantId = appendStudioMessages(conv, convId, text, media, gen);
       setPrompt(""); setAttachments([]); setStudioMedia([]); setBusy(true); setActivePending(null);
       try {
@@ -364,7 +444,9 @@ export default function Home() {
         const kind = isVideo ? "video" : "image";
         const gen: GenerationState = {
           modelId: ctx.modelId || model?.id || "imported",
+          modelName: model?.name,
           endpoint: model?.endpoint ?? "fal-create-import",
+          provider: "fal-create", providerName: "fal Create",
           status: "completed",
           prompt: ctx.prompt || `Imported from fal Create: ${file.name}`,
           createdAt: Date.now(),
@@ -595,7 +677,7 @@ export default function Home() {
                 <motion.p className="welcome-subtitle" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .2 }}>Your creative partner for images, videos and everything in between.<br className="desktop-break"/> Just describe what you imagine. We'll bring it to life.</motion.p>
                 <motion.div className="composer-outer" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .28 }}>
                   <Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef}
-                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} onFalCreate={openFalCreate} onImport={pickImportFiles} falContext={falCreateContext} onClearFalContext={() => setFalCreateContext(null)} />
+                    engine={engine} setEngine={setEngine} models={activeModels} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} onFalCreate={openFalCreate} onImport={pickImportFiles} falContext={falCreateContext} onClearFalContext={() => setFalCreateContext(null)} provider={provider} onSwitchProvider={switchProvider} />
                 </motion.div>
                 <motion.div className="prompt-suggestions" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .38 }}>
                   <span className="suggestion-label">START WITH A SPARK</span>
@@ -613,7 +695,7 @@ export default function Home() {
                 <div ref={bottomRef}/>
               </div>
               <div className="thread-composer"><Composer prompt={prompt} setPrompt={setPrompt} mode={mode} setMode={setMode} attachments={attachments} removeAttachment={i => setAttachments(p => p.filter((_, n) => n !== i))} onSend={() => sendPrompt()} onAttach={() => fileRef.current?.click()} onUrl={() => setUrlOpen(v => !v)} urlOpen={urlOpen} referenceUrl={referenceUrl} setReferenceUrl={setReferenceUrl} busy={busy} textareaRef={textareaRef}
-                    engine={engine} setEngine={setEngine} models={models} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} onFalCreate={openFalCreate} onImport={pickImportFiles} falContext={falCreateContext} onClearFalContext={() => setFalCreateContext(null)} />{busy && <button className="stop-run" onClick={cancelRun}><Square size={12} fill="currentColor"/> Stop generation</button>}</div>
+                    engine={engine} setEngine={setEngine} models={activeModels} selectedModelId={selectedModelId} setSelectedModelId={setSelectedModelId} selectedModel={selectedModel} genParams={genParams} setGenParams={setGenParams} studioMedia={studioMedia} removeStudioMedia={i => setStudioMedia(p => p.filter((_, n) => n !== i))} onFalCreate={openFalCreate} onImport={pickImportFiles} falContext={falCreateContext} onClearFalContext={() => setFalCreateContext(null)} provider={provider} onSwitchProvider={switchProvider} />{busy && <button className="stop-run" onClick={cancelRun}><Square size={12} fill="currentColor"/> Stop generation</button>}</div>
             </div>
           )}
         </div>
@@ -680,7 +762,7 @@ function ArrowUpRightIcon() { return <ArrowUpRight size={15}/>; }
 function ArrowUpRight(props: any) { return <ArrowRight {...props} className="arrow-up-right"/>; }
 function ShieldIcon() { return <BadgeCheck size={13}/>; }
 
-function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachment, onSend, onAttach, onUrl, urlOpen, referenceUrl, setReferenceUrl, busy, textareaRef, engine, setEngine, models, selectedModelId, setSelectedModelId, selectedModel, genParams, setGenParams, studioMedia, removeStudioMedia, onFalCreate, onImport, falContext, onClearFalContext }: any) {
+function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachment, onSend, onAttach, onUrl, urlOpen, referenceUrl, setReferenceUrl, busy, textareaRef, engine, setEngine, models, selectedModelId, setSelectedModelId, selectedModel, genParams, setGenParams, studioMedia, removeStudioMedia, onFalCreate, onImport, falContext, onClearFalContext, provider, onSwitchProvider }: any) {
   const studio = engine === "studio";
   const ready = (prompt.trim() || attachments.length || studioMedia.length || referenceUrl.trim()) && !busy && (!studio || !!selectedModel);
   const imageModels = models.filter((m: ModelInfo) => m.kind === "image");
@@ -694,6 +776,10 @@ function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachm
     </div>
     {studio && (
       <div className="studio-controls">
+        <div className="provider-toggle">
+          <button type="button" className={provider === "fal" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("fal")}>fal.ai</button>
+          <button type="button" className={provider === "pollinations" ? "provider-active" : ""} onClick={() => onSwitchProvider?.("pollinations")}>Free API</button>
+        </div>
         <div className="model-select model-select-wide"><select value={selectedModelId} onChange={e => { setSelectedModelId(e.target.value); setGenParams({}); }} aria-label="Model">
           <optgroup label="Image models">{imageModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
           <optgroup label="Video models">{videoModels.map((m: ModelInfo) => <option key={m.id} value={m.id}>{m.name} — {m.capability.replace(/-/g, " ")}</option>)}</optgroup>
@@ -711,12 +797,12 @@ function Composer({ prompt, setPrompt, mode, setMode, attachments, removeAttachm
           ) : null)}
         </div>}
         {studioMedia.length > 0 && <div className="attachment-tray">{studioMedia.map((m: StudioMedia, i: number) => <div className="attachment-chip" key={m.url}><ImageIcon size={14}/><span>{m.name ?? "reference"}</span><button onClick={() => removeStudioMedia(i)}><X size={13}/></button></div>)}</div>}
-        <div className="fal-create-row">
+        {provider === "fal" && <div className="fal-create-row">
           <button type="button" className="fal-create-button" onClick={onFalCreate} disabled={!selectedModel} title="Opens fal.ai in a new tab — generation happens on fal's website, not through MuseFlow's API"><ExternalLink size={13}/> Generate using fal Create</button>
           <button type="button" className="fal-create-button secondary" onClick={onImport} title="Import a file you downloaded from fal Create"><Import size={13}/> Import result</button>
           <span className="fal-create-hint">fal Create runs on fal.ai — download the result, then import it here.</span>
           {falContext && <span className="fal-waiting"><span className="pulse-dot"/> Waiting for fal Create result <button type="button" onClick={onClearFalContext} title="Clear"><X size={11}/></button></span>}
-        </div>
+        </div>}
       </div>
     )}
     {attachments.length > 0 && <div className="attachment-tray">{attachments.map((a: Attachment, i: number) => <div className="attachment-chip" key={a.url}>{a.kind === "image" ? <ImageIcon size={14}/> : <Video size={14}/>}<span>{a.name}</span><button onClick={() => removeAttachment(i)}><X size={13}/></button></div>)}</div>}
@@ -765,10 +851,11 @@ function GenerationCard({ generation: g, onCancel, onPreview, onDownload, onUseA
   return <div className={`gen-card status-${g.status}`}>
     <div className="gen-card-head">
       <span className="gen-card-icon"><WandSparkles size={15}/></span>
-      <div className="gen-card-title"><strong>{g.modelId}</strong><small>{g.endpoint}</small></div>
+      <div className="gen-card-title"><strong>{g.modelName ?? g.modelId}</strong><small>{g.endpoint}</small></div>
       <span className={`gen-status status-${g.status}`}>{statusLabel[g.status] ?? g.status}{g.queuePosition != null && g.status === "queued" ? ` · #${g.queuePosition}` : ""}</span>
       {active && <button className="gen-cancel" onClick={onCancel} title="Cancel generation"><Square size={11} fill="currentColor"/></button>}
     </div>
+    <div className="gen-attribution"><span>Provider: {g.providerName ?? "fal.ai"}</span><span>Model: {g.modelName ?? g.modelId}</span><span>{new Date(g.createdAt).toLocaleDateString()}</span></div>
     {active && <div className="gen-progress"><i/></div>}
     {g.status === "failed" && <div className="error-card"><CircleHelp size={16}/><span>{errMsg || "Generation failed."}</span></div>}
     {g.status === "cancelled" && <div className="error-card"><CircleHelp size={16}/><span>Generation cancelled.</span></div>}

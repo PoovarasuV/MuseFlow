@@ -185,3 +185,10 @@ h1 { font-size: clamp(46px, 5.7vw, 72px); }
 .fal-waiting .pulse-dot{width:6px;height:6px}
 .fal-waiting button{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border:none;background:transparent;color:var(--muted);cursor:pointer;border-radius:50%}
 .fal-waiting button:hover{color:var(--text);background:rgba(255,255,255,.08)}
+
+/* ── Provider selector + attribution ── */
+.provider-toggle{display:inline-flex;gap:2px;padding:3px;border-radius:10px;border:1px solid var(--line);background:var(--panel-2,rgba(255,255,255,.04))}
+.provider-toggle button{padding:5px 12px;border:none;border-radius:8px;background:transparent;color:var(--muted);font-size:11px;font-weight:600;cursor:pointer;transition:all .15s}
+.provider-toggle button.provider-active{background:var(--accent-soft,rgba(255,255,255,.1));color:var(--text)}
+.gen-attribution{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 4px;font-size:10px;color:var(--muted)}
+.gen-attribution span{border:1px solid var(--line);border-radius:999px;padding:2px 8px;background:var(--panel-2,rgba(255,255,255,.03))}
