@@ -6,7 +6,7 @@ MuseFlow is a conversational AI creative workspace for image and video generatio
 
 Creative AI tools often force users to translate an idea into model names, prompt syntax and disconnected generation steps. MuseFlow starts with the user's goal instead: describe the outcome, let an agent coordinate the work, and keep the creative iteration in one conversation — with transparent model choice, cost controls and media management built in.
 
-## Application Screenshots
+## Screenshots
 
 ### MuseFlow Dashboard
 
@@ -70,24 +70,64 @@ The provider is always explicit — every generated card shows its provider and 
 ## Architecture overview
 
 ```
-src/lib/fal/
-  client.ts       server-only fal client (queue + storage + agent)
-  models.ts       central registry: 16 models, verified endpoints & params, allowance status
-  validation.ts   request parsing, param/media validation, SSRF guard
-  queue.ts        submit/status/result/cancel wrappers (no retries)
-  generation.ts   fal input builder + output normalizer
-  errors.ts       fal error → safe user-facing messages
-src/lib/fal.ts    Agent SDK client (optional, isolated)
-src/lib/providers/
-  types.ts        provider-independent generation types
-  pollinations.ts Pollinations Classic adapter (validated bytes → base64)
-src/app/api/
-  models/                 GET  model catalog for the selector
-  generate/               POST validate + submit to fal queue
-  generation/[requestId]/ GET  poll status/result · POST .../cancel
-  upload/                 POST validate + upload reference media to fal storage
-  free-generate/          POST Pollinations text-to-image (no key required)
-  agent/*                 Agent SDK routes (run, answer, cancel, conversations, history)
+MuseFlow/
+│
+├── src/
+│   │
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── models/
+│   │   │   │   └── route.ts
+│   │   │   ├── generate/
+│   │   │   │   └── route.ts
+│   │   │   ├── generation/
+│   │   │   │   └── [requestId]/
+│   │   │   │       └── route.ts
+│   │   │   ├── upload/
+│   │   │   │   └── route.ts
+│   │   │   ├── free-generate/
+│   │   │   │   └── route.ts
+│   │   │   └── agent/
+│   │   │       ├── run/
+│   │   │       ├── answer/
+│   │   │       ├── cancel/
+│   │   │       ├── conversations/
+│   │   │       └── history/
+│   │   │
+│   │   ├── components/
+│   │   ├── layout.tsx
+│   │   └── page.tsx
+│   │
+│   ├── components/
+│   │   └── UI components
+│   │
+│   └── lib/
+│       ├── fal/
+│       │   ├── client.ts
+│       │   ├── models.ts
+│       │   ├── validation.ts
+│       │   ├── queue.ts
+│       │   ├── generation.ts
+│       │   └── errors.ts
+│       │
+│       ├── providers/
+│       │   ├── types.ts
+│       │   └── pollinations.ts
+│       │
+│       └── fal.ts
+│
+├── screenshots/
+│
+├── public/
+│
+├── tests/
+│
+├── .env.example
+├── .gitignore
+├── package.json
+├── tsconfig.json
+├── next.config.ts
+└── README.md
 ```
 
 ## Installation and setup
@@ -197,4 +237,5 @@ npm run build
 - **No silent provider switching** — the selected provider/model is shown on every generation card; failures are reported, never retried against a different paid service.
 - **Local-first persistence** — conversations live in the browser (localStorage) plus fal conversation IDs; media blobs persist in IndexedDB. fal CDN URLs may expire, so downloads are recommended for keepsakes.
 - **Security** — `FAL_KEY` is server-only; all fal calls happen in route handlers. Model IDs are restricted to the registry, params are whitelisted per model, media URLs must be public `https://`, uploads are MIME-allowlisted and capped at 4 MB, and errors are normalized so credentials and raw internals are never returned.
+
 
