@@ -103,7 +103,7 @@ MuseFlow/
 **Prerequisites:** Node.js **≥ 22.22**, npm, and API keys for the providers you want to use (fal key required for Agent mode and fal.ai Studio models; `CLOD_API_KEY` for CLōD video; neither needed for the Free API).
 
 ```bash
-git clone YOUR_REPOSITORY_URL
+git clone MuseFlow
 cd museflow
 npm install
 cp .env.example .env.local
