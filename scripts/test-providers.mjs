@@ -63,6 +63,21 @@ stubFetch(async () => new Response("err", { status: 500 }));
 await throwsAsync("500 -> UPSTREAM", () => generatePollinationsImage({ prompt: "x" }), "UPSTREAM");
 restoreFetch();
 
+// 503 temporary unavailability
+stubFetch(async () => new Response("err", { status: 503 }));
+await throwsAsync("503 -> UNAVAILABLE", () => generatePollinationsImage({ prompt: "x" }), "UNAVAILABLE");
+restoreFetch();
+
+// 502 upstream failure
+stubFetch(async () => new Response("err", { status: 502 }));
+await throwsAsync("502 -> UPSTREAM", () => generatePollinationsImage({ prompt: "x" }), "UPSTREAM");
+restoreFetch();
+
+// 401 unauthenticated
+stubFetch(async () => new Response("{}", { status: 401 }));
+await throwsAsync("401 -> REFUSED", () => generatePollinationsImage({ prompt: "x" }), "REFUSED");
+restoreFetch();
+
 // non-image content type
 stubFetch(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
 await throwsAsync("json body -> UPSTREAM", () => generatePollinationsImage({ prompt: "x" }), "UPSTREAM");

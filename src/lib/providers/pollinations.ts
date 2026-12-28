@@ -54,16 +54,33 @@ export async function generatePollinationsImage(params: FreeGenParams): Promise<
     throw new ProviderError("UPSTREAM", "Could not reach Pollinations. Check your connection and try again.");
   }
 
+  const retryAfter = () => {
+    const raw = res.headers.get("retry-after");
+    const secs = raw ? Number(raw) : NaN;
+    return Number.isFinite(secs) && secs > 0 ? Math.round(secs) : undefined;
+  };
+  const retryHint = (secs?: number) => (secs ? ` Try again in ~${secs}s.` : "");
+
   if (res.status === 402) {
-    const retry = Number(res.headers.get("retry-after")) || undefined;
-    throw new ProviderError("RATE_LIMITED", "Pollinations free limit reached — one image every 45 seconds per IP.", retry);
+    // Classic API: free-tier limit. On the keyed API this would mean insufficient balance.
+    const retry = retryAfter();
+    throw new ProviderError("RATE_LIMITED", `Pollinations free limit reached — one image every 45 seconds per IP.${retryHint(retry)}`, retry);
+  }
+  if (res.status === 401) {
+    throw new ProviderError("REFUSED", "Pollinations rejected the request as unauthenticated.");
   }
   if (res.status === 403) {
     throw new ProviderError("REFUSED", "Pollinations refused this prompt (content filter or unsupported parameter).");
   }
   if (res.status === 429) {
-    const retry = Number(res.headers.get("retry-after")) || undefined;
-    throw new ProviderError("RATE_LIMITED", "Pollinations rate limit reached.", retry);
+    const retry = retryAfter();
+    throw new ProviderError("RATE_LIMITED", `Pollinations rate limit reached.${retryHint(retry)}`, retry);
+  }
+  if (res.status === 502) {
+    throw new ProviderError("UPSTREAM", "Pollinations upstream failed (HTTP 502). The service is best-effort — try again shortly.");
+  }
+  if (res.status === 503) {
+    throw new ProviderError("UNAVAILABLE", "Pollinations is temporarily unavailable (HTTP 503). This is a best-effort free service — try again in a minute.");
   }
   if (!res.ok) {
     throw new ProviderError("UPSTREAM", `Pollinations returned HTTP ${res.status}.`);
